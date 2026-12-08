@@ -65,8 +65,13 @@ void main() {
     i0 = uint(floor(x));
     i1 = min(i0 + 1u, lastBucket);
     if (uSteerCount > 0u && uSteerCommitted < uSteerCount && i1 >= uSteerCommitted) {
-      s[SL_HELD] += 1u;
-      s[SL_DONE] = 2u;
+      if (uSteerFinal != 0u) {
+        s[SL_DONE] = 1u;
+        s[SL_DONE_STEP] = grown;
+      } else {
+        s[SL_HELD] += 1u;
+        s[SL_DONE] = 2u;
+      }
     }
   }
   if (s[SL_DONE] == 0u) {

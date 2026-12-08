@@ -242,6 +242,7 @@ export class WebGL2Backend implements Backend {
     const r = this.recipe;
     if (!r) return;
     r.steerCommitted = steer.committed;
+    r.steerFinal = steer.final ? 1 : 0;
     r.steer = steer.table;
     r.rings = new Float32Array([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9));
     this.uploadRecipe();
@@ -271,6 +272,7 @@ export class WebGL2Backend implements Backend {
       f4('uStageB', r.stageB);
       ui('uSteerCount', r.steerCount);
       ui('uSteerCommitted', r.steerCommitted);
+      ui('uSteerFinal', r.steerFinal);
       f4('uSteer', r.steer);
     }
   }

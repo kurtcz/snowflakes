@@ -244,7 +244,7 @@ button[aria-pressed='true'] {
   white-space: nowrap;
 }
 body.puzzle #rewind,
-body.sky #rewind {
+body.sky #rewind, body.fall #rewind {
   display: none;
 }
 /* The bottom line, under everything else on its own two lines: the flake's
@@ -270,7 +270,7 @@ body.sky #rewind {
    end about 480px in), and stay clear of a panel docked on the right; where
    there isn't room beside the tabs they stay at the bottom. */
 @media (min-width: 900px) {
-  body:not(.sky):not(.journal-open) #info {
+  body:not(.sky):not(.fall):not(.journal-open) #info {
     position: fixed;
     top: max(14px, env(safe-area-inset-top));
     right: max(14px, env(safe-area-inset-right));
@@ -279,7 +279,7 @@ body.sky #rewind {
   }
 }
 @media (min-width: 1260px) {
-  body.sky #info,
+  body.sky #info, body.fall #info,
   body.journal-open #info {
     position: fixed;
     top: max(14px, env(safe-area-inset-top));
@@ -339,7 +339,7 @@ body.puzzle #controls {
 /* The flake sits left of the panel, which is docked to the right edge: the canvas
    ends at the panel's border. The target's picture covers exactly the canvas. */
 body.puzzle #view,
-body.sky #view,
+body.sky #view, body.fall #view,
 #compare {
   width: calc(100vw - 356px);
 }
@@ -359,7 +359,7 @@ body.puzzle #view {
   opacity: 1;
 }
 #puzzle,
-#skypanel {
+#skypanel, #fallpanel {
   position: fixed;
   top: 0;
   right: 0;
@@ -516,7 +516,7 @@ body.puzzle #view {
 }
 @media (max-width: 760px) {
   #puzzle,
-  #skypanel {
+  #skypanel, #fallpanel {
     top: auto;
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
@@ -530,7 +530,7 @@ body.puzzle #view {
   }
   /* Narrow screens: the flake above, the panel below. */
   body.puzzle #view,
-  body.sky #view,
+  body.sky #view, body.fall #view,
   #compare {
     width: 100vw;
     height: 45vh;
@@ -598,24 +598,24 @@ body.puzzle #view {
 }
 
 /* Today's flake (?sky): the forecast panel on the right, as the puzzle's. */
-body.sky #view {
+body.sky #view, body.fall #view {
   cursor: default;
 }
-body.sky #hud {
+body.sky #hud, body.fall #hud {
   /* Clear of the docked panel (356px) and a gap. */
   right: 364px;
 }
 body.sky-empty #hud {
   visibility: hidden;
 }
-body.sky #back,
-body.sky #next,
-body.sky #auto,
-body.sky #steer,
-body.sky #detail {
+body.sky #back, body.fall #back,
+body.sky #next, body.fall #next,
+body.sky #auto, body.fall #auto,
+body.sky #steer, body.fall #steer,
+body.sky #detail, body.fall #detail {
   display: none;
 }
-#skypanel > * {
+#skypanel > *, #fallpanel > * {
   flex-shrink: 0; /* a short screen scrolls the panel instead of squeezing its parts */
 }
 .s-place {
@@ -734,7 +734,7 @@ body.sky #detail {
 }
 @media (max-width: 760px) {
   /* Narrow screens: the panel covers the HUD, so it goes. */
-  body.sky #hud {
+  body.sky #hud, body.fall #hud {
     display: none;
   }
 }
@@ -1067,4 +1067,194 @@ body.bright #hud {
 body.bright #info {
   opacity: 0.9;
   text-shadow: 0 0 6px rgba(2, 4, 10, 0.9), 0 0 2px rgba(2, 4, 10, 0.9);
+}
+
+/* The Fall (?fall): the flight covers the view left of the panel; the landing
+   shows on the ordinary flake canvas once it ends. */
+#fallview,
+#fallhud,
+#fallhint,
+#tumble {
+  display: none;
+}
+body.falling #fallview {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: calc(100vw - 356px);
+  height: 100vh;
+  height: 100dvh;
+  z-index: 1;
+  cursor: crosshair;
+  touch-action: none;
+}
+body.falling #hud {
+  display: none;
+}
+/* You: the real crystal, growing live, lit dark-field and screened over the sky
+   so only the ice shows. It spins while tumbling (--spin) and fades and blurs by
+   the ice lost and not yet regrown (--worn), both set by src/fall.ts. */
+body.falling #view {
+  inset: auto;
+  top: 50%;
+  left: calc((100vw - 356px) / 2);
+  width: min(62vmin, 560px);
+  height: min(62vmin, 560px);
+  transform: translate(-50%, -50%) rotate(var(--spin, 0rad));
+  z-index: 2;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(closest-side, #000 82%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 82%, transparent 100%);
+  opacity: calc(1 - var(--worn, 0) * 0.65);
+  filter: blur(calc(var(--worn, 0) * 3px));
+}
+body.falling #fallhud,
+body.falling #fallhint {
+  display: block;
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  right: calc(356px + 60px);
+  z-index: 2;
+  color: #cfe0f0;
+  font-size: 13px;
+  text-shadow: 0 0 6px rgba(2, 4, 10, 0.9);
+  pointer-events: none;
+}
+body.falling #fallhud {
+  bottom: max(14px, env(safe-area-inset-bottom));
+}
+body.falling #fallhint {
+  top: 56px;
+  text-align: center;
+  opacity: 0.85;
+}
+body.falling #tumble {
+  display: block;
+  position: fixed;
+  bottom: max(44px, calc(env(safe-area-inset-bottom) + 30px));
+  left: calc((100vw - 356px) / 2);
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: 8px 22px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+body.falling #fallpanel .f-go,
+body.falling #fallpanel .f-sky button {
+  visibility: hidden;
+}
+.f-title {
+  font-size: 14px;
+  color: #eaf4ff;
+}
+#fallpanel p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.f-intro {
+  color: #9fb3c8;
+}
+.f-keys {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #9fb3c8;
+}
+.f-keys .k {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 3px 0 6px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.f-keys .k.mist { background: #e1ecfa; }
+.f-keys .k.dry { background: #02040a; border: 1px solid #a0bedc; }
+.f-keys .k.warm { background: #ff9646; }
+.f-keys .k.droplets { background: #96a0ac; }
+.f-sky {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #9fb3c8;
+}
+.f-sky span {
+  flex: 1;
+}
+.f-go {
+  padding: 9px;
+  font-size: 15px;
+}
+.f-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.f-result:empty {
+  display: none;
+}
+.f-landed {
+  color: #eaf4ff;
+}
+.f-note {
+  color: #9fb3c8;
+}
+.f-result a {
+  color: #9fd0ff;
+  font-size: 13px;
+}
+.f-sub {
+  font-size: 12px;
+  color: #9fb3c8;
+  margin-top: 6px;
+}
+.f-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.f-gallery li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  font-size: 10px;
+  color: #9fb3c8;
+}
+.f-gallery img {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  border: 1px solid rgba(160, 190, 220, 0.15);
+}
+.f-gallery li:hover img {
+  border-color: rgba(160, 190, 220, 0.5);
+}
+@media (max-width: 760px) {
+  /* Phones: the flight takes the whole screen; the panel comes back on landing. */
+  body.falling #fallview {
+    width: 100vw;
+  }
+  body.falling #fallpanel {
+    display: none;
+  }
+  body.falling #fallhud,
+  body.falling #fallhint {
+    right: 50px;
+  }
+  body.falling #tumble {
+    left: 50vw;
+  }
+  body.falling #view {
+    left: 50vw;
+  }
 }

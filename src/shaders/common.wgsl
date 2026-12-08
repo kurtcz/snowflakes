@@ -19,7 +19,7 @@ struct Recipe {
   stageB: array<vec4f, 3>,  // mu, gamma, until (radius fraction), -
   steerCount: u32,          // > 0: a steered flake, parameters from steer[] instead of stages
   steerCommitted: u32,      // buckets the player has set; growth holds at the next one
-  _p4: u32,
+  steerFinal: u32,          // 1: no more buckets are coming, so stop there instead of holding
   _p5: u32,
   steer: array<vec4f, 96>,  // per bucket: (beta, alpha, theta, kappa), (mu, gamma, rho or 0, -)
 };

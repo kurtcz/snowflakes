@@ -47,6 +47,7 @@ import { initNav } from './nav';
 import { initPuzzle, todaysPuzzle } from './puzzle';
 import { initSky } from './sky';
 import { initMap } from './map';
+import { initFall } from './fall';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
 import { LIGHTS, loadLight, saveLight } from './light';
@@ -86,21 +87,27 @@ async function main() {
   const skyMode = !puzzleMode && query.has('sky');
   // ?map (with t, s, seed): the morphology map, a grid of flakes over the diagram (src/map.ts).
   const mapMode = !puzzleMode && !skyMode && query.has('map');
-  const prototype = puzzleMode || skyMode || mapMode; // the forecast, the puzzle or the map picks the flakes, not the player
-  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : 'demo');
+  // ?fall (or ?fall=<sky>): The Fall, flying a flake down through a cloud column (src/fall.ts).
+  const fallMode = !puzzleMode && !skyMode && !mapMode && query.has('fall');
+  const prototype = puzzleMode || skyMode || mapMode || fallMode; // the forecast, the puzzle, the map or the flight picks the flakes, not the player
+  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : 'demo');
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
-  // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>".
-  type FlakeRef = { seed: number; n: number; path?: Code[] };
+  // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>",
+  // and one that stopped short (a landing from The Fall) the buckets it grew: "~<path>.<k>".
+  type FlakeRef = { seed: number; n: number; path?: Code[]; size?: number };
   const parseHash = (hash = location.hash.slice(1)): FlakeRef | null => {
     const [idText, nText] = hash.split('/');
     const [seedText, pathText] = (idText ?? '').split('~');
     const seed = seedFromString(seedText ?? '');
     if (seed === null) return null;
-    const path = pathText ? decodePath(pathText) : undefined;
+    const [codeText, sizeText] = (pathText ?? '').split('.');
+    const path = codeText ? decodePath(codeText) : undefined;
     if (path === null) return null;
     const n = Number(nText);
-    return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N, path };
+    const k = Number(sizeText);
+    const size = path && Number.isInteger(k) && k >= 1 && k < BUCKETS ? k : undefined;
+    return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N, path, size };
   };
   const linked = prototype ? null : parseHash();
 
@@ -148,6 +155,7 @@ async function main() {
   // Lighting mode (src/light.ts): a setting, not part of the flake. Rime comes from The Fall.
   let light = loadLight(query);
   let rime = Math.min(1, Math.max(0, Number(query.get('rime')) || 0));
+  let flying = false; // The Fall: the live flake is drawn as you, dark field over the sky
   let stepsPerFrame = 64;
   // Frames submitted whose GPU work has not been confirmed finished. Fence results
   // can arrive a frame or two late (Android, emulators) even on an idle GPU, so a
@@ -171,14 +179,20 @@ async function main() {
   // Steer mode: new flakes grow in the weather the player sets on the pad.
   let steering = false;
   let handle: WeatherPoint = startPoint(randomSeed());
-  // The current flake's path if it is steered; `live` while the player still sets it.
-  let steer: { codes: Code[]; live: boolean } | null = null;
+  // The current flake's path if it is steered; `live` while the player still sets it;
+  // `size` the buckets it grows before it stops, if fewer than all (a landing).
+  let steer: { codes: Code[]; live: boolean; size?: number } | null = null;
   const vapourFollows = query.get('vapour') === '1'; // experiment: the path sets the reservoir's vapour too
-  const steerState = (codes: Code[]) => ({ table: steerTable(padPath(codes), vapourFollows), committed: codes.length });
+  // A sized flake (a landing) stops at the end of its last bucket; a live one holds there.
+  const steerState = (codes: Code[], size?: number) => ({
+    table: steerTable(padPath(codes), vapourFollows),
+    committed: size && size < BUCKETS ? size : codes.length,
+    final: !!size && size < BUCKETS,
+  });
   const steerRingRadii = (codes: Code[]) => steerRings(codes).map((f) => f * stopRadius);
 
   // The flake plays itself (src/sound.ts): the weather at a radius fraction picks each note.
-  const sound = new FlakeSound();
+  const sound = new FlakeSound({ defaultOn: fallMode });
   const weatherAt = (f: number): WeatherPoint => {
     if (steer) return dequantize(padPath(steer.codes)[Math.min(BUCKETS - 1, Math.floor(f * BUCKETS))]);
     const i = recipe.stages.findIndex((st) => f < st.until);
@@ -212,7 +226,7 @@ async function main() {
     setUntil(0);
   };
 
-  const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[]) => {
+  const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[], size?: number) => {
     if (n !== engine.n) engine.resize(n);
     clearRewind();
     stopRadius = Math.floor(engine.maxRadius * 0.84);
@@ -224,11 +238,11 @@ async function main() {
       sigma: sigmaOverride ?? undefined,
     };
     // A link's path regrows as it was; in Steer mode a new path starts at the handle.
-    steer = path ? { codes: path, live: false } : steering ? { codes: [quantize(handle)], live: true } : null;
+    steer = path ? { codes: path, live: false, size } : steering ? { codes: [quantize(handle)], live: true } : null;
     if (steer) {
       recipe = steeredRecipe(seed, steer.codes);
       engine.reset(recipe.stages[0].params.rho);
-      engine.setRecipe(recipe, steerRingRadii(steer.codes), limits, steerState(steer.codes));
+      engine.setRecipe(recipe, steerRingRadii(steer.codes), limits, steerState(steer.codes, steer.size));
       hud.setSteered(steer.codes);
     } else {
       recipe = recipeFromSeed(seed);
@@ -248,7 +262,7 @@ async function main() {
   // live one padded with the current weather), and the lattice if not the reference.
   const flakeId = () =>
     seedToString(recipe.seed) +
-    (steer ? `~${encodePath(steer.codes)}` : '') +
+    (steer ? `~${encodePath(steer.codes)}${steer.size && steer.size < BUCKETS ? `.${steer.size}` : ''}` : '') +
     (engine.n === REFERENCE_N ? '' : `/${engine.n}`);
 
   // The timeline is a growth bar: it fills to the radius grown so far (of the
@@ -384,7 +398,7 @@ async function main() {
   // (dendritic) weather leaves time to steer: the radius grows evenly over ~10 s.
   let lastCommit = 0;
   const commitSteering = (radius: number, now: number) => {
-    if (!steer?.live) return;
+    if (!steer?.live || fallMode) return; // The Fall commits its own buckets
     const want = Math.min(BUCKETS, bucketAhead(radius / stopRadius) + 1 + LOOKAHEAD);
     // One bucket per STEER_PACE_MS; a slow frame commits every bucket due since
     // the last one, so a low frame rate does not hold growth back.
@@ -571,10 +585,14 @@ async function main() {
     rotation: recipe.rotation,
     time,
     seed: recipe.seed,
-    look: ringOverride === null ? recipe.look : { ...recipe.look, ringW: ringOverride },
+    look: {
+      ...recipe.look,
+      ...(ringOverride === null ? {} : { ringW: ringOverride }),
+      ...(flying ? { dof: 0, bokeh: 0 } : {}), // The Fall: a sharp, cheap crystal over the sky
+    },
     rings: engine.latestStats.rings.filter((s) => s > 0 && (until === 0 || s <= until)),
     until,
-    light,
+    light: flying ? 1 : light,
     rime,
   });
 
@@ -686,6 +704,20 @@ async function main() {
   // The journal: pinned flakes with names, and their specimen cards (src/journal.ts).
   // The whole flake, whatever the growth bar shows.
   const fullView = (): ViewParams => ({ ...view(), fade: 1, until: 0, rings: engine.latestStats.rings.filter((s) => s > 0) });
+  // The grown flake, cropped square, side px wide.
+  const squarePicture = async (side: number) => {
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const long = Math.min(4096, Math.ceil(side * Math.max(aspect, 1 / aspect)));
+    const bmp = await createImageBitmap(await engine.exportPNG(fullView(), long));
+    const s = Math.min(bmp.width, bmp.height);
+    const sq = await createImageBitmap(bmp, (bmp.width - s) >> 1, (bmp.height - s) >> 1, s, s, {
+      resizeWidth: side,
+      resizeHeight: side,
+      resizeQuality: 'high',
+    });
+    bmp.close();
+    return sq;
+  };
   const shareLink = (id: string) =>
     native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${id}` : '') : `${location.origin}${location.pathname}#${id}`;
   // The pinnable flake: shown, grown and no longer being steered.
@@ -694,7 +726,7 @@ async function main() {
   const journal = new Journal({
     current: currentFlake,
     grow(id) {
-      if (skyMode || mapMode) {
+      if (skyMode || mapMode || fallMode) {
         location.href = `${location.pathname}#${id}`; // the demo regrows it; the sky panel or the map would not match
         return;
       }
@@ -707,19 +739,7 @@ async function main() {
       pending = f;
       next();
     },
-    async photo(side) {
-      const aspect = canvas.width / Math.max(1, canvas.height);
-      const long = Math.min(4096, Math.ceil(side * Math.max(aspect, 1 / aspect)));
-      const bmp = await createImageBitmap(await engine.exportPNG(fullView(), long));
-      const s = Math.min(bmp.width, bmp.height);
-      const sq = await createImageBitmap(bmp, (bmp.width - s) >> 1, (bmp.height - s) >> 1, s, s, {
-        resizeWidth: side,
-        resizeHeight: side,
-        resizeQuality: 'high',
-      });
-      bmp.close();
-      return sq;
-    },
+    photo: (side) => squarePicture(side),
     link: shareLink,
     async save(blob, name) {
       const done = await savePNG(blob, name);
@@ -750,7 +770,7 @@ async function main() {
     const dayText = day && new Date(`${day}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     const rim = steer ? summary(steer.codes).at(-1)?.regime : recipe.regimes.at(-1);
     void journal.pin(
-      place ? `Sky over ${place}, ${dayText}` : steer ? 'Steered' : 'Random',
+      place ? `Sky over ${place}, ${dayText}` : fallMode ? 'The Fall' : steer ? 'Steered' : 'Random',
       describeFlake(),
       place ? `${place}, ${dayText}` : rim ? regimeLabel(rim) : 'Snowflake',
     );
@@ -917,7 +937,68 @@ async function main() {
         },
       };
     initMap(mapHost, query);
-  } else if (linked) start(linked.seed, false, linked.n, linked.path);
+  } else if (fallMode) {
+    initFall(
+      {
+        clear() {
+          flying = false;
+          paused = true;
+          parked = true;
+        },
+        begin(seed, first) {
+          flying = true;
+          rime = 0;
+          parked = false;
+          pending = null;
+          start(seed, false, newFlakeN(), [first]);
+          steer!.live = true; // committed bucket by bucket as the fall gains growth
+          paused = false;
+          phase = 'fadeIn';
+          phaseStart = performance.now();
+        },
+        commit(codes) {
+          if (!steer?.live) return;
+          steer.codes = codes.slice(0, BUCKETS);
+          engine.setSteer(steerState(steer.codes), steerRingRadii(steer.codes));
+        },
+        rime(r) {
+          rime = r;
+        },
+        land: (codes, r, size) =>
+          new Promise<void>((resolve) => {
+            flying = false;
+            rime = r;
+            if (!steer) return resolve();
+            // Landed: the crystal is done at the size it reached, not grown on to full size.
+            steer = { codes: padPath(codes), live: false, size };
+            recipe = steeredRecipe(recipe.seed, steer.codes);
+            engine.setSteer(steerState(steer.codes, size), steerRingRadii(steer.codes));
+            hud.setSteered(steer.codes);
+            history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+            if (engine.latestStats.done && phase === 'holding') return resolve();
+            onGrown = resolve;
+          }),
+        show: (seed, codes, r, size) =>
+          new Promise<void>((resolve) => {
+            rime = r;
+            onGrown = resolve;
+            parked = false;
+            pending = { seed, n: newFlakeN(), path: codes, size };
+            if (!paused && phase !== 'fadeOut') return next();
+            start(seed, false, pending.n, codes, size);
+            pending = null;
+            paused = false;
+            phase = 'fadeIn';
+            phaseStart = performance.now();
+          }),
+        wind: (w) => sound.wind(w),
+        picture: squarePicture,
+        link: (seed, codes, r, size) =>
+          `${location.pathname}${r > 0 ? `?rime=${r}` : ''}#${seedToString(seed)}~${encodePath(codes)}${size && size < BUCKETS ? `.${size}` : ''}`,
+      },
+      query,
+    );
+  } else if (linked) start(linked.seed, false, linked.n, linked.path, linked.size);
   else start(randomSeed(), false);
 
   let fps = 0;
@@ -957,7 +1038,7 @@ async function main() {
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {
-        if (pending !== null) start(pending.seed, false, pending.n, pending.path);
+        if (pending !== null) start(pending.seed, false, pending.n, pending.path, pending.size);
         else start(randomSeed(), true);
         pending = null;
         phase = 'fadeIn';
@@ -992,8 +1073,12 @@ async function main() {
         else engine.drop(sn);
       });
     }
+    // In The Fall the 2D flight shares the GPU, so the crystal is drawn only a few
+    // times a second (its spin and fading are CSS), with no steps while growth
+    // waits for the next committed bucket: the flight keeps its frame rate on slow GPUs.
+    const held = flying && steer?.live && bucketAhead(stats.radius / stopRadius) >= steer.codes.length;
     inFlight++;
-    engine.frame(grow ? stepsPerFrame : 0, view()).then(() => inFlight--);
+    engine.frame(!grow || held ? 0 : stepsPerFrame, view()).then(() => inFlight--);
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
     if (phase !== 'fadeOut')

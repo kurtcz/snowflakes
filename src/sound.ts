@@ -21,6 +21,7 @@ export class FlakeSound {
   private out: GainNode | null = null;
   private wet: GainNode | null = null;
   private on = localStorage.getItem(STORAGE) === '1';
+  private gust: { low: BiquadFilterNode; high: BiquadFilterNode; lowGain: GainNode; highGain: GainNode; pan: StereoPannerNode } | null = null;
   private bucket = 0; // buckets of the shown radius already played
   private shownF = 0;
   private finished = false;
@@ -30,7 +31,9 @@ export class FlakeSound {
   /** Called when the setting or the audio's state changes (to sync a button). */
   onChange: ((on: boolean, blocked: boolean) => void) | null = null;
 
-  constructor() {
+  /** opts.defaultOn: on when the player has never set it (The Fall, where the wind is half the feel). */
+  constructor(opts: { defaultOn?: boolean } = {}) {
+    if (opts.defaultOn && localStorage.getItem(STORAGE) === null) this.on = true;
     // A stored "on" tries to start at once: it plays where the browser allows
     // autoplay for the site, and otherwise waits, blocked, for the first gesture.
     if (this.on) this.ensure();
@@ -227,6 +230,66 @@ export class FlakeSound {
     if (s > 0.7 && rand() < (s - 0.7) * 2.5) {
       this.voice(hz * 2, at + 0.06, { gain: 0.05, decay: 0.6, partials: [[1, 1], [2.76, 0.3]], pan: -pan });
     }
+  }
+
+  /**
+   * Wind past a falling flake (The Fall): a rumble and a whistle of filtered
+   * noise. speed 0–1 sets loudness and pitch, flutter 0–1 shakes it (tumbling),
+   * pan −1…1 leans it with the drift. null fades it out.
+   */
+  wind(w: { speed: number; flutter: number; pan: number } | null) {
+    const ctx = this.live();
+    if (!ctx) return;
+    if (!w) {
+      if (this.gust) {
+        this.gust.lowGain.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+        this.gust.highGain.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+      }
+      return;
+    }
+    if (!this.gust) {
+      const len = ctx.sampleRate * 4;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      const rand = mulberry32(0x3d1d);
+      let brown = 0;
+      for (let i = 0; i < len; i++) {
+        // Half white, half brown noise: air has more low end than hiss.
+        brown = (brown + 0.02 * (rand() * 2 - 1)) / 1.02;
+        d[i] = (rand() * 2 - 1) * 0.5 + brown * 6;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = 400;
+      const high = ctx.createBiquadFilter();
+      high.type = 'bandpass';
+      high.Q.value = 4;
+      high.frequency.value = 900;
+      const lowGain = ctx.createGain();
+      const highGain = ctx.createGain();
+      lowGain.gain.value = 0;
+      highGain.gain.value = 0;
+      const pan = ctx.createStereoPanner();
+      src.connect(low).connect(lowGain).connect(pan);
+      src.connect(high).connect(highGain).connect(pan);
+      pan.connect(this.out!);
+      src.start();
+      this.gust = { low, high, lowGain, highGain, pan };
+    }
+    const t = ctx.currentTime;
+    const g = this.gust;
+    // Slow gusts, and a fast shake while tumbling.
+    const gust = 0.8 + 0.2 * Math.sin(t * 0.7) * Math.sin(t * 1.9 + 1);
+    const shake = 1 - w.flutter * 0.5 * Math.random();
+    const v = Math.min(1, Math.max(0, w.speed));
+    g.lowGain.gain.setTargetAtTime((0.25 + 0.55 * v) * gust * shake, t, 0.08);
+    g.highGain.gain.setTargetAtTime(0.12 * v * v * gust * shake, t, 0.08);
+    g.low.frequency.setTargetAtTime(250 + 450 * v, t, 0.2);
+    g.high.frequency.setTargetAtTime(600 + 900 * v + 200 * Math.sin(t * 1.3), t, 0.15);
+    g.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, w.pan)) * 0.6, t, 0.15);
   }
 
   private chime(at: number) {

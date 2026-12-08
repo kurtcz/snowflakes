@@ -35,7 +35,12 @@ fn main() {
   // Waiting for the player to set the weather ahead: a step that does nothing,
   // and does not count towards the stall or step limits.
   if (stats[ST_DONE] == 0u && R.steerCount > 0u && R.steerCommitted < R.steerCount && i1 >= R.steerCommitted) {
-    stats[ST_HELD] += 1u;
+    if (R.steerFinal != 0u) {
+      stats[ST_DONE] = 1u;
+      stats[ST_DONE_STEP] = step - stats[ST_HELD];
+    } else {
+      stats[ST_HELD] += 1u;
+    }
     args[0] = 0u;
     args[1] = 1u;
     args[2] = 1u;

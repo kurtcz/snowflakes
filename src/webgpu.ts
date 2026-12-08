@@ -348,6 +348,7 @@ export class WebGPUBackend implements Backend {
     const r = this.recipe;
     if (!r) return;
     r.steerCommitted = steer.committed;
+    r.steerFinal = steer.final ? 1 : 0;
     r.steer = steer.table;
     r.rings = new Float32Array([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9));
     this.uploadRecipe();
@@ -367,7 +368,7 @@ export class WebGPUBackend implements Backend {
       f.set(r.stageA.subarray(i * 4, i * 4 + 4), 16 + i * 4);
       f.set(r.stageB.subarray(i * 4, i * 4 + 4), 28 + i * 4);
     }
-    u.set([r.steerCount, r.steerCommitted], 40);
+    u.set([r.steerCount, r.steerCommitted, r.steerFinal], 40);
     f.set(r.steer, 44);
     this.device.queue.writeBuffer(this.recipeBuf, 0, buf);
   }

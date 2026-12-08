@@ -21,6 +21,7 @@ uniform vec4 uStageA[3];  // beta, alpha, theta, kappa
 uniform vec4 uStageB[3];  // mu, gamma, until, -
 uniform uint uSteerCount;     // > 0: a steered flake (parameters from uSteer)
 uniform uint uSteerCommitted; // buckets set so far; growth holds at the next one
+uniform uint uSteerFinal;     // 1: no more buckets are coming, so stop there instead of holding
 uniform vec4 uSteer[96];      // per bucket: (beta, alpha, theta, kappa), (mu, gamma, -, -)
 
 uniform highp sampler2D uState;

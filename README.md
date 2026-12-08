@@ -43,7 +43,11 @@ S / **Save**: high-resolution PNG (4096 px long side) · **Share**: the system
 share sheet (with a PNG where supported), otherwise copies the link ·
 ← / → / **Back** or browser Back/Forward: walk through the flakes grown so far ·
 **Detail**: lattice size, Auto → Low (384) → Medium (512) → High (768) → Max
-(1024); regrows the current flake at the new size.
+(1024); regrows the current flake at the new size ·
+L / **Light**: how the flake is lit, Photo (the seed's own light) → Dark field
+(bright ice on black) → Rheinberg (a coloured stop behind, a coloured ring
+light round it) → Frosted (lit through ground glass). A setting, remembered,
+not part of the flake.
 
 Auto is on for a plain visit, the screensaver use. Picking a flake to look at
 turns it off, so that flake stays on screen: opening or pasting a link (in a new tab or
@@ -191,8 +195,31 @@ demo. New light picks another seed (light and lens, shared by every cell), and
 Save poster saves the grid with its axes. The address
 (`&t=<warm>,<cold>&s=<low>,<high>&seed=<hex>`) holds the view.
 
+`?fall`: a prototype of The Fall (idea B below, `src/fall.ts`). You are the
+crystal, 3 km up, looking down as you fall through a column of cloud for about
+70 s. The sky is drawn flat, not volumetric: layers of air from cold at the top
+to (sometimes above freezing) at the ground, each humid or dry, and in them
+pockets coming up at you: white mist (humid, grows you), dark holes of dry air
+(sublimates the newest ice off your tips), amber updrafts (melt you and slow
+your fall), grey droplet clouds (rime you), and other flakes (each hit snaps a
+tip off; aggregates are not drawn). Drift with the pointer, a drag or the
+arrows (the drift answers in a fraction of a second); hold Space or Tumble to
+fall faster, grow less and steer worse. The crystal at the centre is the real
+one: the engine grows it live in dark field as you fall, each stretch of growth
+committing the air you were in as the next step of its weather path, so what
+lands is the same lattice, finished and lit for the photograph. Losses (dry
+air, melting, a broken tip) wear it, faded and blurred, until regrown. The
+column on the right shows the layers, the 0 °C level and you. Wind rushes past
+with your speed, gusts, and pans as you drift; sound is on by default here, and
+M mutes it. Melt away completely and you arrive as rain; stay in dry
+air and you land as an invisible speck. Each sky is a seed (`?fall=<hex>`, New
+sky for another), and every landing goes into a gallery in the panel (kept in
+this browser) that regrows it on a click.
+
+
 URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake, `?auto=1` cycle even from a link,
-`?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height.
+`?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height,
+`?light=photo|dark|rheinberg|frost` the lighting for this visit, `?rime=0.5` frozen droplets on the ice (0–1, from The Fall).
 
 ## Native apps (Tauri)
 
@@ -260,6 +287,8 @@ Platform notes:
 - `src/journal.ts` — the journal of pinned flakes, its panel and the specimen card
 - `src/sound.ts` — the flake plays itself: notes from the weather at each radius, ring chimes
 - `src/map.ts` — the Morphology-map prototype (`?map`): the grid, zoom, its axes and poster
+- `src/fall.ts` — The Fall prototype (`?fall`): the sky from a seed, the flight, the landing's path, the gallery
+- `src/light.ts` — the lighting modes and their setting
 - `src/nav.ts` — the switcher between the demo and the prototypes
 - `src/main.ts` — loop and UI
 - `src/platform.ts` — web vs. native differences: logging, Save, the Android bridge
@@ -271,8 +300,9 @@ Platform notes:
 
 Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
 and branch, without the time-lapse export), and so are the first half of C (the
-journal and specimen cards) and the second half of 3 (the flake plays itself). Ideas A, 4 and 9
-have prototypes (`?puzzle`, parked, `?sky` and `?map`); the rest are not built. The thread through them: a flake records the weather it fell
+journal and specimen cards), the second half of 3 (the flake plays itself) and
+8 (Light). Ideas A, 4, 9 and B
+have prototypes (`?puzzle`, parked, `?sky`, `?map` and `?fall`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
 ### Toys
@@ -315,7 +345,7 @@ through, so hand that weather to the player instead of a random walk.
    copied sprite, each from its own short weather path. Tilt the phone to
    shake it. Cost grows with the cube of the lattice size, so small lattices
    are cheap enough for dozens at once.
-8. **Lighting modes.** Let the user pick the light instead of the seed:
+8. **Lighting modes.** *(Built as Light: photo, dark field, Rheinberg, frosted.)* Let the user pick the light instead of the seed:
    dark-field (bright ice on black, the classic microscope look), coloured
    backlight, frosted glass. Crossed polarisers would show little, because
    plates seen face-on look along the ice's optic axis.
@@ -345,7 +375,7 @@ through, so hand that weather to the player instead of a random walk.
   looks, and guessing a path slot by slot feels like random guessing. Letting
   the vapour follow the path (`?vapour=1`, WebGPU only) made the middle slot
   legible but not the centre.
-- **B. The Fall (immersive).** You are the flake, falling 3 km through a cloud
+- **B. The Fall (immersive).** *(Prototyped as `?fall`, flat 2D, not volumetric.)* You are the flake, falling 3 km through a cloud
   column in first person, drifting between layers of air (cold and humid, warm
   and dry) shown as volumetric haze; what you fly through is what you become.
   Hazards: supercooled droplets rime you and blur detail, dry pockets
@@ -389,9 +419,9 @@ its two halves differ a lot in cost.
 | 11 | **Bentley's camera** (D) | M | Reuses the render and the focus plane, but whether it is fun is unproven. Worth a quick prototype before committing. |
 | 12 | **Warm, paint and refreeze** (2) | S / M | Global warming and refreezing is cheap and pleasant. Local painting breaks the six-fold symmetry, which works against the app's realism. |
 | 13 | **Snow globe** (7) | M–L | Lovely ambience, but on top of the batched lattices it needs a 3D scene. |
-| 14 | **Lighting modes** (8) | S | Easy, but the seed already varies the light. A setting more than an idea. |
+| 14 | **Lighting modes** (8) *(built)* | S | Easy, but the seed already varies the light. A setting more than an idea. |
 | 15 | **Field guide** (C, second half) | L | Needs a reliable classifier of crystal types, and the 2D model covers only the plate types. |
-| 16 | **The Fall** (B) | L | The biggest payoff and the riskiest: a 3D world, flight, volumetric cloud. A separate game, best started once 1, 6 and the batched lattices exist, since it is built from them. |
+| 16 | **The Fall** (B) | L | The biggest payoff and the riskiest: a 3D world, flight, volumetric cloud. A separate game, best started once 1, 6 and the batched lattices exist, since it is built from them. Prototyped (`?fall`) as a flat 2D flight that records a steered path, to test whether the loop is fun before building the 3D world. |
 
 ## Working titles
 

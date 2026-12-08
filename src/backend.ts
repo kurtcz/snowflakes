@@ -16,6 +16,7 @@ export interface GrowthLimits {
 export interface SteerState {
   table: Float32Array; // STEER_MAX × 2 vec4
   committed: number; // buckets the GPU may use; growth holds at the first one beyond
+  final?: boolean; // no more are coming (a landing): stop there instead of holding
 }
 
 export const STEER_MAX = 48; // matches steer.ts BUCKETS and the shaders' table size
@@ -133,6 +134,7 @@ export function recipeUniforms(
     stageB,
     steerCount: steer ? STEER_MAX : 0,
     steerCommitted: steer?.committed ?? 0,
+    steerFinal: steer?.final ? 1 : 0,
     steer: steer?.table ?? new Float32Array(STEER_MAX * 8),
   };
 }
