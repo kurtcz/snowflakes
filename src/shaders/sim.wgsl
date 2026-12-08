@@ -157,7 +157,9 @@ fn attachMelt(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   if (attach && hexDist(p) <= i32(R.limitR)) {
-    dst[k] = vec4f(f32(S.index) + 1.0, s.y + s.z, 0.0, 0.0);
+    // Attach time in growth steps (held steps excluded), so a steered flake's
+    // rings and ages match its regrowth from the link.
+    dst[k] = vec4f(f32(S.index - atomicLoad(&stats[ST_HELD])) + 1.0, s.y + s.z, 0.0, 0.0);
     atomicMax(&stats[ST_RADIUS], u32(hexDist(p)));
     atomicAdd(&stats[ST_CELLS], 1u);
     return;

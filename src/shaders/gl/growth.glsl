@@ -19,17 +19,21 @@ uniform float uBlend;
 uniform vec4 uRings;
 uniform vec4 uStageA[3];  // beta, alpha, theta, kappa
 uniform vec4 uStageB[3];  // mu, gamma, until, -
+uniform uint uSteerCount;     // > 0: a steered flake (parameters from uSteer)
+uniform uint uSteerCommitted; // buckets set so far; growth holds at the next one
+uniform vec4 uSteer[96];      // per bucket: (beta, alpha, theta, kappa), (mu, gamma, -, -)
 
 uniform highp sampler2D uState;
 uniform highp usampler2D uCtrl;
 
 const int SL_RADIUS = 0;
 const int SL_ACTIVE_R = 1;
-const int SL_DONE = 2;
+const int SL_DONE = 2;       // 1 = frozen, 2 = this step held for a steered flake
 const int SL_GROW_STEP = 3;
 const int SL_DONE_STEP = 4;
 const int SL_RINGS = 5;    // 4 slots
 const int SL_BETA = 9;     // then alpha, theta, kappa, mu, gamma (float bits)
+const int SL_HELD = 15;    // steps spent waiting for the player
 
 uvec4 ctrlTexel(int t) {
   return texelFetch(uCtrl, ivec2(t % 2, t / 2), 0);

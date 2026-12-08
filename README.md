@@ -45,6 +45,16 @@ share sheet (with a PNG where supported), otherwise copies the link ·
 **Detail**: lattice size, Auto → Low (384) → Medium (512) → High (768) → Max
 (1024); regrows the current flake at the new size.
 
+W / **Steer**: you set the weather instead of the seed. The diagram grows into a
+pad; drag on it while the flake grows and the crystal records every move.
+Growth is paced to about 10 s, and waits for you rather than guessing ahead.
+Once the flake is finished, press the pad to grow the next one. The path is
+recorded against the crystal's radius (48 points), not time, and goes into the
+link: `#<seed>~<path>` (the seed still picks the light and lens). The GPU holds
+growth at the first point you have not set yet, so a live, steered flake and its
+regrowth from the link are identical. Steered flakes grow without noise, so the
+pauses cannot change them.
+
 Work grows roughly with the cube of the lattice size, so **Auto** measures the
 GPU first: a short benchmark (a few hundred ms, cached in `localStorage`) gives
 the cost per step and per simulated cell, and the largest size up to High whose
@@ -116,7 +126,8 @@ Platform notes:
 - `src/shaders/post.wgsl` — depth of field, bloom, grain, tone map
 - `src/detail.ts` — lattice sizes, the GPU benchmark and the automatic choice
 - `src/params.ts` — seed → weather path, growth regimes and photographic look
-- `src/hud.ts` — the Nakaya diagram overlay
+- `src/steer.ts` — Steer mode: the weather → parameter map, the path table and its link encoding
+- `src/hud.ts` — the Nakaya diagram overlay (and the Steer pad)
 - `src/main.ts` — loop and UI
 - `src/platform.ts` — web vs. native differences: logging, Save, the Android bridge
 - `public/` — web app manifest, icons, service worker (`sw.js`)
@@ -125,12 +136,13 @@ Platform notes:
 
 ## Ideas: from demo to toy or game
 
-Not built yet. The thread through them: a flake records the weather it fell
+Idea 1 is built (Steer mode, without tilt and microphone yet); the rest are
+not. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
 ### Toys
 
-1. **Steer the fall.** The Nakaya diagram becomes a joystick: drag across
+1. **Steer the fall.** *(Built as Steer mode, pointer only.)* The Nakaya diagram becomes a joystick: drag across
    temperature × humidity while the flake grows (~12 s, so it feels live) and
    the crystal records every move. On phones, tilt sets temperature and
    blowing into the microphone adds humidity: you breathe a flake into being.

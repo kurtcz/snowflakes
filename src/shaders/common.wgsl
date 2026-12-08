@@ -17,6 +17,11 @@ struct Recipe {
   rings: vec4f,       // radii (cells) at which a growth ring is recorded
   stageA: array<vec4f, 3>,  // beta, alpha, theta, kappa
   stageB: array<vec4f, 3>,  // mu, gamma, until (radius fraction), -
+  steerCount: u32,          // > 0: a steered flake, parameters from steer[] instead of stages
+  steerCommitted: u32,      // buckets the player has set; growth holds at the next one
+  _p4: u32,
+  _p5: u32,
+  steer: array<vec4f, 96>,  // per bucket: (beta, alpha, theta, kappa), (mu, gamma, -, -)
 };
 
 // Per-step parameters, derived on the GPU from the crystal's radius so growth
@@ -45,7 +50,8 @@ const ST_RADIUS = 0u;
 const ST_CELLS = 1u;
 const ST_DONE = 2u;       // 1 once growth is frozen
 const ST_GROW_STEP = 3u;  // last step the radius increased
-const ST_DONE_STEP = 4u;  // step at which growth froze (or will, during grace)
+const ST_DONE_STEP = 4u;  // growth step at which growth froze (or will, during grace)
 const ST_RINGS = 5u;      // 4 slots: step each ring radius was reached
 const ST_LAST_R = 9u;
+const ST_HELD = 10u;      // steps spent waiting for the player (not counted as growth time)
 const ST_COUNT = 16u;

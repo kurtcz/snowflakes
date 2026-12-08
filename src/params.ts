@@ -48,7 +48,7 @@ export interface Look {
 }
 
 // Regimes after Gravner & Griffeath (2008) and common re-implementations.
-const REGIMES: Record<string, GrowthParams> = {
+export const REGIMES: Record<string, GrowthParams> = {
   fernDendrite: { rho: 0.635, beta: 1.6, alpha: 0.4, theta: 0.025, kappa: 0.0025, mu: 0.015, gamma: 0.0005, sigma: 0 },
   stellarDendrite: { rho: 0.65, beta: 1.75, alpha: 0.2, theta: 0.026, kappa: 0.15, mu: 0.015, gamma: 0.0001, sigma: 0 },
   sideBranch: { rho: 0.38, beta: 1.06, alpha: 0.35, theta: 0.112, kappa: 0.001, mu: 0.14, gamma: 0.0006, sigma: 0 },

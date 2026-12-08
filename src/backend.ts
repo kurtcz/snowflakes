@@ -12,6 +12,14 @@ export interface GrowthLimits {
   sigma?: number; // noise override
 }
 
+/** A steered flake's weather table (steer.ts) and how much of it is committed. */
+export interface SteerState {
+  table: Float32Array; // STEER_MAX × 2 vec4
+  committed: number; // buckets the GPU may use; growth holds at the first one beyond
+}
+
+export const STEER_MAX = 48; // matches steer.ts BUCKETS and the shaders' table size
+
 export interface ViewParams {
   viewRadius: number;
   massRef: number;
@@ -29,10 +37,12 @@ export interface Stats {
   radius: number;
   done: boolean;
   doneStep: number;
+  /** Growth steps so far, without steps held for a steered flake's player. */
+  grown: number;
   rings: number[]; // step at which each ring radius was reached (0 = not yet)
 }
 
-export const EMPTY_STATS: Stats = { radius: 0, done: false, doneStep: 0, rings: [0, 0, 0, 0] };
+export const EMPTY_STATS: Stats = { radius: 0, done: false, doneStep: 0, grown: 0, rings: [0, 0, 0, 0] };
 
 export interface Backend {
   readonly name: 'WebGPU' | 'WebGL2';
@@ -52,7 +62,9 @@ export interface Backend {
   /** Latest growth stats read back from the GPU (a frame or two behind). */
   readonly latestStats: Stats;
   reset(rho: number): void;
-  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits): void;
+  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits, steer?: SteerState): void;
+  /** Commit more of a steered flake's path (and the rings it decided) while it grows. */
+  setSteer(steer: SteerState, ringRadii: number[]): void;
   /** Run `steps` model steps, then draw; resolves once the GPU has finished. */
   frame(steps: number, v: ViewParams): Promise<void>;
   /** Render off-screen at high resolution and encode a PNG. */
@@ -64,7 +76,14 @@ export interface Backend {
 export const STAGE_BLEND = 0.06; // radius fraction over which stages blend
 
 /** The flake's growth definition, as both backends upload it. */
-export function recipeUniforms(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits, n: number, maxR: number) {
+export function recipeUniforms(
+  recipe: FlakeRecipe,
+  ringRadii: number[],
+  lim: GrowthLimits,
+  n: number,
+  maxR: number,
+  steer?: SteerState,
+) {
   const st = recipe.stages;
   if (st.length > 3) throw new Error('at most 3 stages');
   const stageA = new Float32Array(12);
@@ -88,6 +107,9 @@ export function recipeUniforms(recipe: FlakeRecipe, ringRadii: number[], lim: Gr
     rings: new Float32Array([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9)),
     stageA,
     stageB,
+    steerCount: steer ? STEER_MAX : 0,
+    steerCommitted: steer?.committed ?? 0,
+    steer: steer?.table ?? new Float32Array(STEER_MAX * 8),
   };
 }
 export type RecipeUniforms = ReturnType<typeof recipeUniforms>;

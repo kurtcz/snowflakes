@@ -22,6 +22,7 @@ import {
   type Backend,
   type GrowthLimits,
   type RecipeUniforms,
+  type SteerState,
   type Stats,
   type ViewParams,
 } from './backend';
@@ -225,9 +226,23 @@ export class WebGL2Backend implements Backend {
     this.generation++;
   }
 
-  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits): void {
+  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits, steer?: SteerState): void {
+    this.recipe = recipeUniforms(recipe, ringRadii, lim, this.n, this.maxRadius, steer);
+    this.uploadRecipe();
+  }
+
+  setSteer(steer: SteerState, ringRadii: number[]): void {
+    const r = this.recipe;
+    if (!r) return;
+    r.steerCommitted = steer.committed;
+    r.steer = steer.table;
+    r.rings = new Float32Array([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9));
+    this.uploadRecipe();
+  }
+
+  private uploadRecipe(): void {
     const { gl } = this;
-    const r = (this.recipe = recipeUniforms(recipe, ringRadii, lim, this.n, this.maxRadius));
+    const r = this.recipe!;
     for (const p of [this.prepare, this.diffuse, this.attach]) {
       gl.useProgram(p.prog);
       const ui = (name: string, v: number) => p.u.has(name) && gl.uniform1ui(p.u.get(name)!, v);
@@ -247,6 +262,9 @@ export class WebGL2Backend implements Backend {
       f4('uRings', r.rings);
       f4('uStageA', r.stageA);
       f4('uStageB', r.stageB);
+      ui('uSteerCount', r.steerCount);
+      ui('uSteerCommitted', r.steerCommitted);
+      f4('uSteer', r.steer);
     }
   }
 
@@ -315,7 +333,9 @@ export class WebGL2Backend implements Backend {
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, u);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       if (this.pending.gen === this.generation) {
-        this.lastStats = { radius: u[0], done: u[2] !== 0, doneStep: u[4], rings: [...u.slice(5, 9)] };
+        const done = u[2] === 1;
+        const grown = done ? u[4] : this.pending.step - u[15]; // u[15] = SL_HELD
+        this.lastStats = { radius: u[0], done, doneStep: u[4], grown, rings: [...u.slice(5, 9)] };
         this.known = { radius: u[0], step: this.pending.step };
       }
       this.pending = null;

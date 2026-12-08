@@ -113,7 +113,8 @@ void main() {
     attach = true;
   }
   if (attach && hexDist(p) <= int(uLimitR)) {
-    outState = vec4(float(uStep) + 1.0, s.y + s.z, 0.0, 0.0);
+    uint held = ctrlTexel(SL_HELD / 4)[SL_HELD % 4]; // attach time in growth steps (see sim.wgsl)
+    outState = vec4(float(uStep - held) + 1.0, s.y + s.z, 0.0, 0.0);
     return;
   }
 

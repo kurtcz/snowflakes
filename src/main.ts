@@ -18,17 +18,35 @@ import {
   type DetailSetting,
 } from './detail';
 import {
+  ANCHORS,
   describeStage,
   randomSeed,
   recipeFromSeed,
   seedFromString,
   seedToString,
   type FlakeRecipe,
+  type WeatherPoint,
 } from './params';
+import {
+  BUCKETS,
+  LOOKAHEAD,
+  bucketAhead,
+  decodePath,
+  encodePath,
+  padPath,
+  quantize,
+  startPoint,
+  steerRings,
+  steerTable,
+  steeredRecipe,
+  summary,
+  type Code,
+} from './steer';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
 const MAX_IN_FLIGHT = 3;
+const STEER_PACE_MS = 220; // fastest a steered flake's path advances, per bucket
 // Part of a flake's definition: changing these changes every seed's shape.
 const MAX_STEPS = 120_000;
 const STALL_STEPS = 12_000;
@@ -51,13 +69,17 @@ async function main() {
   const query = new URLSearchParams(location.search);
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
-  // "#0e38eee1/512" at 512.
-  const parseHash = (): { seed: number; n: number } | null => {
-    const [seedText, nText] = location.hash.slice(1).split('/');
+  // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>".
+  type FlakeRef = { seed: number; n: number; path?: Code[] };
+  const parseHash = (): FlakeRef | null => {
+    const [idText, nText] = location.hash.slice(1).split('/');
+    const [seedText, pathText] = (idText ?? '').split('~');
     const seed = seedFromString(seedText ?? '');
     if (seed === null) return null;
+    const path = pathText ? decodePath(pathText) : undefined;
+    if (path === null) return null;
     const n = Number(nText);
-    return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N };
+    return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N, path };
   };
   const linked = parseHash();
 
@@ -114,33 +136,71 @@ async function main() {
   // Our position in this tab's history of grown flakes (browser Back/Forward walks it).
   const historyIndex = () => (history.state as { i?: number } | null)?.i ?? 0;
   const syncBack = () => (backBtn.disabled = historyIndex() === 0);
-  let pending: { seed: number; n: number } | null = null;
+  let pending: FlakeRef | null = null;
 
-  const start = (seed: number, push: boolean, n = newFlakeN()) => {
+  // Steer mode: new flakes grow in the weather the player sets on the pad.
+  let steering = false;
+  let handle: WeatherPoint = startPoint(randomSeed());
+  // The current flake's path if it is steered; `live` while the player still sets it.
+  let steer: { codes: Code[]; live: boolean } | null = null;
+  const steerState = (codes: Code[]) => ({ table: steerTable(padPath(codes)), committed: codes.length });
+  const steerRingRadii = (codes: Code[]) => steerRings(codes).map((f) => f * stopRadius);
+
+  const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[]) => {
     if (n !== engine.n) engine.resize(n);
     stopRadius = Math.floor(engine.maxRadius * 0.84);
-    recipe = recipeFromSeed(seed);
-    engine.reset(recipe.stages[0].params.rho);
-    engine.setRecipe(
-      recipe,
-      recipe.look.ringsAt.map((f) => f * stopRadius),
-      {
-        limitR: stopRadius,
-        grace: GRACE_STEPS,
-        maxSteps: MAX_STEPS,
-        stall: STALL_STEPS,
-        sigma: sigmaOverride ?? undefined,
-      },
-    );
-    hud.setRecipe(recipe);
+    const limits = {
+      limitR: stopRadius,
+      grace: GRACE_STEPS,
+      maxSteps: MAX_STEPS,
+      stall: STALL_STEPS,
+      sigma: sigmaOverride ?? undefined,
+    };
+    // A link's path regrows as it was; in Steer mode a new path starts at the handle.
+    steer = path ? { codes: path, live: false } : steering ? { codes: [quantize(handle)], live: true } : null;
+    if (steer) {
+      recipe = steeredRecipe(seed, steer.codes);
+      engine.reset(recipe.stages[0].params.rho);
+      engine.setRecipe(recipe, steerRingRadii(steer.codes), limits, steerState(steer.codes));
+      hud.setSteered(steer.codes);
+    } else {
+      recipe = recipeFromSeed(seed);
+      engine.reset(recipe.stages[0].params.rho);
+      engine.setRecipe(recipe, recipe.look.ringsAt.map((f) => f * stopRadius), limits);
+      hud.setRecipe(recipe);
+    }
     const url = `${location.pathname}${location.search}#${flakeId()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
     syncBack();
   };
 
-  // The hash form of the current flake (seed, plus the lattice if not the reference).
-  const flakeId = () => seedToString(recipe.seed) + (engine.n === REFERENCE_N ? '' : `/${engine.n}`);
+  // The hash form of the current flake: seed, the weather path if steered (a
+  // live one padded with the current weather), and the lattice if not the reference.
+  const flakeId = () =>
+    seedToString(recipe.seed) +
+    (steer ? `~${encodePath(steer.codes)}` : '') +
+    (engine.n === REFERENCE_N ? '' : `/${engine.n}`);
+
+  // Commit the weather ahead of the crystal: the GPU holds growth at the first
+  // bucket not committed, so it never grows past what the player has set.
+  // Commits are also paced, one bucket per STEER_PACE_MS at most, so even fast
+  // (dendritic) weather leaves time to steer: the radius grows evenly over ~10 s.
+  let lastCommit = 0;
+  const commitSteering = (radius: number, now: number) => {
+    if (!steer?.live) return;
+    const want = Math.min(BUCKETS, bucketAhead(radius / stopRadius) + 1 + LOOKAHEAD);
+    // One bucket per STEER_PACE_MS; a slow frame commits every bucket due since
+    // the last one, so a low frame rate does not hold growth back.
+    const due = Math.min(want - steer.codes.length, Math.floor((now - lastCommit) / STEER_PACE_MS));
+    if (due <= 0) return;
+    lastCommit = Math.max(lastCommit + due * STEER_PACE_MS, now - STEER_PACE_MS);
+    for (let i = 0; i < due; i++) steer.codes.push(quantize(handle));
+    if (steer.codes.length === BUCKETS) steer.live = false;
+    engine.setSteer(steerState(steer.codes), steerRingRadii(steer.codes));
+    hud.setSteered(steer.codes);
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+  };
 
   const next = () => {
     if (phase === 'fadeOut') return;
@@ -157,6 +217,34 @@ async function main() {
   resize();
 
   // Controls.
+  // Steer: the diagram becomes a pad; the next flake grows in the weather set there.
+  const steerBtn = document.querySelector<HTMLButtonElement>('#steer')!;
+  const setSteering = (on: boolean) => {
+    steering = on;
+    steerBtn.setAttribute('aria-pressed', String(on));
+    hud.setInteractive(on);
+    hud.setHandle(on ? handle : null);
+    if (on && !steer?.live) {
+      pending = null;
+      next();
+    }
+  };
+  steerBtn.onclick = (e) => {
+    e.stopPropagation();
+    setSteering(!steering);
+  };
+  hud.onSteer = (w) => {
+    handle = w;
+    hud.setHandle(w);
+  };
+  // Pressing the pad once the path is complete starts a new steered flake there.
+  hud.onPress = () => {
+    if (steering && !steer?.live && phase !== 'fadeOut') {
+      pending = null;
+      next();
+    }
+  };
+
   const autoBtn = document.querySelector<HTMLButtonElement>('#auto')!;
   const syncAuto = () => (autoBtn.textContent = auto ? 'Auto: on' : 'Auto: off');
   syncAuto();
@@ -197,13 +285,15 @@ async function main() {
   };
   window.addEventListener('keydown', (e) => {
     if (e.key === ' ' || e.key === 'n') next();
+    else if (e.key === 'w') setSteering(!steering);
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
     else if (e.key === 'ArrowRight') history.forward();
   });
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
   window.addEventListener('popstate', () => {
     const f = parseHash();
-    if (f === null || (f.seed === recipe.seed && f.n === engine.n && phase !== 'fadeOut')) return;
+    const samePath = (f?.path ? encodePath(f.path) : '') === (steer ? encodePath(steer.codes) : '');
+    if (f === null || (f.seed === recipe.seed && f.n === engine.n && samePath && phase !== 'fadeOut')) return;
     if (history.state === null) history.replaceState({ i: 0 }, '');
     syncBack();
     pending = f;
@@ -276,7 +366,7 @@ async function main() {
     e.stopPropagation();
     const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : location.href;
     const title = `Snowflake ${flakeId()}`;
-    const text = recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
+    const text = describeFlake();
     shareBtn.disabled = true;
     try {
       if (nativeShare) {
@@ -309,6 +399,13 @@ async function main() {
       shareBtn.disabled = false;
     }
   };
+
+  const describeFlake = () =>
+    steer
+      ? `Steered${steer.live ? ' (live)' : ''}: ${summary(steer.codes).map((r) => ANCHORS[r.regime].label).join(' → ')}`
+      : recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
+  // The info line abbreviates a steered flake's path.
+  const shortId = () => (steer ? flakeId().replace(/~[\w-]+/, '~…') : flakeId());
 
   // Debug hook: fast-forward growth independent of the display refresh.
   (window as unknown as { snow: unknown }).snow = {
@@ -353,15 +450,25 @@ async function main() {
     },
   };
 
-  if (linked) start(linked.seed, false, linked.n);
+  if (linked) start(linked.seed, false, linked.n, linked.path);
   else start(randomSeed(), false);
 
+  let fps = 0;
+  let fpsFrames = 0;
+  let fpsStart = performance.now();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     if (paused) return;
     if (inFlight >= MAX_IN_FLIGHT) {
       skipped++;
       return;
+    }
+    // Frames actually rendered per second, refreshed twice a second.
+    fpsFrames++;
+    if (now - fpsStart >= 500) {
+      fps = (fpsFrames * 1000) / (now - fpsStart);
+      fpsFrames = 0;
+      fpsStart = now;
     }
 
     const stats = engine.latestStats;
@@ -375,11 +482,11 @@ async function main() {
         phaseStart = now;
       }
     } else if (phase === 'holding') {
-      if (auto && t > HOLD_MS) next();
+      if (auto && !steering && t > HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS) {
-        if (pending !== null) start(pending.seed, false, pending.n);
+        if (pending !== null) start(pending.seed, false, pending.n, pending.path);
         else start(randomSeed(), true);
         pending = null;
         phase = 'fadeIn';
@@ -401,14 +508,15 @@ async function main() {
     skipped = 0;
 
     const grow = (phase === 'growing' || phase === 'fadeIn') && !stats.done;
+    if (grow) commitSteering(stats.radius, now);
     inFlight++;
     engine.frame(grow ? stepsPerFrame : 0, view()).then(() => inFlight--);
 
     hud.update(stats.radius / stopRadius);
     info.textContent =
-      `#${flakeId()} · ${recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ')} · ` +
-      `step ${(stats.done ? stats.doneStep : engine.step).toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame · ` +
-      `${engine.n}² · ${engine.name}`;
+      `#${shortId()} · ${describeFlake()} · ` +
+      `step ${stats.grown.toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame · ` +
+      `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps · ${engine.n}² · ${engine.name}`;
   };
   requestAnimationFrame(frame);
 }

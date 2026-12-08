@@ -14,13 +14,17 @@ import {
   recipeUniforms,
   shadeUniforms,
   type Backend,
+  STEER_MAX,
   type GrowthLimits,
+  type RecipeUniforms,
+  type SteerState,
   type Stats,
   type ViewParams,
 } from './backend';
 
 const MAX_STEPS_PER_FRAME = 1024;
 const STATS_BYTES = 64; // ST_COUNT u32s, see common.wgsl
+const RECIPE_BYTES = 176 + STEER_MAX * 32; // the Recipe struct of common.wgsl
 const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
 const SCENE_FORMAT: GPUTextureFormat = 'rgba16float';
 
@@ -72,6 +76,7 @@ export class WebGPUBackend implements Backend {
   private stats: GPUBuffer;
   private statsRead: GPUBuffer;
   private statsPending = false;
+  private statsStep = 0; // this.step when the pending stats copy was encoded
   private lastStats: Stats = EMPTY_STATS;
   private diffusePipe: GPUComputePipeline;
   private attachPipe: GPUComputePipeline;
@@ -101,7 +106,7 @@ export class WebGPUBackend implements Backend {
     this.format = format;
     this.n = n;
     const S = GPUBufferUsage;
-    this.recipeBuf = device.createBuffer({ size: 160, usage: S.UNIFORM | S.COPY_DST });
+    this.recipeBuf = device.createBuffer({ size: RECIPE_BYTES, usage: S.UNIFORM | S.COPY_DST });
     this.curBuf = device.createBuffer({ size: 48, usage: S.STORAGE });
     this.argsBuf = device.createBuffer({ size: 12, usage: S.STORAGE | S.INDIRECT });
     this.stepBuf = device.createBuffer({
@@ -327,9 +332,25 @@ export class WebGPUBackend implements Backend {
    * ring steps and stopping are all evaluated on the GPU (prepare.wgsl), so the
    * same recipe grows the same crystal however the steps are batched.
    */
-  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits): void {
-    const r = recipeUniforms(recipe, ringRadii, lim, this.n, this.maxRadius);
-    const buf = new ArrayBuffer(160);
+  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits, steer?: SteerState): void {
+    this.recipe = recipeUniforms(recipe, ringRadii, lim, this.n, this.maxRadius, steer);
+    this.uploadRecipe();
+  }
+
+  setSteer(steer: SteerState, ringRadii: number[]): void {
+    const r = this.recipe;
+    if (!r) return;
+    r.steerCommitted = steer.committed;
+    r.steer = steer.table;
+    r.rings = new Float32Array([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9));
+    this.uploadRecipe();
+  }
+
+  private recipe: RecipeUniforms | null = null;
+
+  private uploadRecipe(): void {
+    const r = this.recipe!;
+    const buf = new ArrayBuffer(RECIPE_BYTES);
     const u = new Uint32Array(buf);
     const f = new Float32Array(buf);
     u.set([r.n, r.seed, r.limitR, r.maxR, r.stageCount, r.maxSteps, r.stall, r.grace]);
@@ -339,6 +360,8 @@ export class WebGPUBackend implements Backend {
       f.set(r.stageA.subarray(i * 4, i * 4 + 4), 16 + i * 4);
       f.set(r.stageB.subarray(i * 4, i * 4 + 4), 28 + i * 4);
     }
+    u.set([r.steerCount, r.steerCommitted], 40);
+    f.set(r.steer, 44);
     this.device.queue.writeBuffer(this.recipeBuf, 0, buf);
   }
 
@@ -486,6 +509,7 @@ export class WebGPUBackend implements Backend {
   private pollStats(encoder: GPUCommandEncoder): Stats {
     if (!this.statsPending) {
       encoder.copyBufferToBuffer(this.stats, 0, this.statsRead, 0, STATS_BYTES);
+      this.statsStep = this.step;
     }
     return this.lastStats;
   }
@@ -494,11 +518,14 @@ export class WebGPUBackend implements Backend {
     if (this.statsPending) return;
     this.statsPending = true;
     const gen = this.generation;
+    const step = this.statsStep;
     this.statsRead.mapAsync(GPUMapMode.READ).then(() => {
       const u = new Uint32Array(this.statsRead.getMappedRange().slice(0));
       this.statsRead.unmap();
       if (gen === this.generation) {
-        this.lastStats = { radius: u[0], done: u[2] !== 0, doneStep: u[4], rings: [...u.slice(5, 9)] };
+        const done = u[2] !== 0;
+        const grown = done ? u[4] : step - u[10]; // u[10] = ST_HELD
+        this.lastStats = { radius: u[0], done, doneStep: u[4], grown, rings: [...u.slice(5, 9)] };
       }
       this.statsPending = false;
     });

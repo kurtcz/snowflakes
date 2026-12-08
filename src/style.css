@@ -35,6 +35,44 @@ html, body {
 #nakaya {
   opacity: 0.7;
   overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#nakaya .handle {
+  display: none;
+}
+#nakaya .axis {
+  fill: #9fb3c8;
+  font-size: 7.5px;
+  text-anchor: middle;
+  opacity: 0.7;
+}
+#conditions {
+  color: #cfe0f0;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+/* Steer mode: the diagram becomes a pad you drag across. */
+#nakaya.steer {
+  width: min(340px, calc(100vw - 28px));
+  height: auto;
+  opacity: 0.95;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+#nakaya.steer .handle {
+  display: inline;
+  fill: rgba(234, 244, 255, 0.12);
+  stroke: #eaf4ff;
+  stroke-width: 0.8;
+}
+#nakaya.steer .anchor {
+  fill: rgba(160, 190, 220, 0.55);
+}
+button[aria-pressed='true'] {
+  background: rgba(160, 190, 220, 0.3);
+  border-color: rgba(200, 225, 250, 0.6);
 }
 #nakaya .frame {
   fill: rgba(160, 190, 220, 0.04);

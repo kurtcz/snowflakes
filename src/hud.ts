@@ -1,17 +1,20 @@
 // A small Nakaya diagram in the corner: the flake's weather path, with a marker
 // that follows the crystal's growth from one stage's conditions to the next.
+// In Steer mode it grows into a pad: dragging sets the weather the flake grows in.
 
-import { ANCHORS, T_RANGE, type FlakeRecipe } from './params';
+import { ANCHORS, T_RANGE, type FlakeRecipe, type WeatherPoint } from './params';
+import { BUCKETS, S_RANGE, dequantize, nearestRegime, padPath, type Code } from './steer';
 
 const W = 150;
 const H = 74;
-const PAD = { l: 6, r: 6, t: 6, b: 14 };
+const PAD = { l: 14, r: 6, t: 4, b: 14 };
 const SVG = 'http://www.w3.org/2000/svg';
-const BLEND = 0.06; // matches Recipe.blend in engine.ts
+const BLEND = 0.06; // matches STAGE_BLEND in backend.ts
 
 // Warm air on the left, as in Nakaya's own diagram; humidity rises upwards.
 const x = (t: number) => PAD.l + ((T_RANGE[1] - t) / (T_RANGE[1] - T_RANGE[0])) * (W - PAD.l - PAD.r);
 const y = (s: number) => H - PAD.b - s * (H - PAD.t - PAD.b);
+const xy = (p: WeatherPoint) => `${x(p.t)},${y(p.s)}`;
 
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>) {
   const e = document.createElementNS(SVG, tag);
@@ -19,12 +22,28 @@ function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, 
   return e;
 }
 
+const degrees = (t: number) => `${String(Math.round(t)).replace('-', '\u2212')}\u202f°C`;
+const humidity = (s: number) => `${Math.round(s * 100)}\u202f%`;
+
+const describeWeather = (w: WeatherPoint) =>
+  `${ANCHORS[nearestRegime(w)].label} · ${degrees(w.t)} · humidity ${humidity(w.s)}`;
+
 export class WeatherHud {
+  /** Called while the player drags on the pad (Steer mode only). */
+  onSteer?: (w: WeatherPoint) => void;
+  /** Called when the player presses the pad (Steer mode only). */
+  onPress?: () => void;
+
   private svg: SVGSVGElement;
   private trail: SVGPolylineElement;
   private done: SVGPolylineElement;
   private dot: SVGCircleElement;
+  private handle: SVGCircleElement;
+  private readout: HTMLDivElement;
+  private shown = '';
+  private dragging = false;
   private recipe: FlakeRecipe | null = null;
+  private steered: Code[] | null = null;
 
   constructor(parent: HTMLElement) {
     this.svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, id: 'nakaya' });
@@ -37,6 +56,17 @@ export class WeatherHud {
       label.textContent = `${t}°`.replace('-', '−');
       this.svg.appendChild(label);
     }
+    // Vertical axis: the diagram's vapour scale, from dry air to the top of
+    // Nakaya's chart (a relative scale, not a weather report's humidity).
+    for (const v of [0.25, 0.5, 0.75]) {
+      this.svg.appendChild(el('line', { x1: PAD.l, x2: W - PAD.r, y1: y(v), y2: y(v), class: 'grid' }));
+    }
+    const mid = (PAD.t + H - PAD.b) / 2;
+    const axis = el('text', { x: 0, y: 0, class: 'axis', transform: `translate(${PAD.l - 4} ${mid}) rotate(-90)` });
+    axis.textContent = 'humidity →';
+    axis.appendChild(el('title', {})).textContent =
+      'Water vapour in the air, from dry (0 %) to the top of Nakaya’s diagram (100 %)';
+    this.svg.appendChild(axis);
     for (const a of Object.values(ANCHORS)) {
       const c = el('circle', { cx: x(a.t), cy: y(a.s), r: 1.6, class: 'anchor' });
       c.appendChild(el('title', {})).textContent = a.label;
@@ -44,20 +74,100 @@ export class WeatherHud {
     }
     this.trail = this.svg.appendChild(el('polyline', { class: 'trail' }));
     this.done = this.svg.appendChild(el('polyline', { class: 'done' }));
+    this.handle = this.svg.appendChild(el('circle', { r: 5, class: 'handle' }));
     this.dot = this.svg.appendChild(el('circle', { r: 3, class: 'dot' }));
     parent.prepend(this.svg);
+    // The conditions at the growing tips, in words, under the diagram.
+    this.readout = document.createElement('div');
+    this.readout.id = 'conditions';
+    this.svg.after(this.readout);
+
+    // Steering: drag anywhere on the pad. Pointer capture keeps the drag alive
+    // when the finger leaves the diagram.
+    const toWeather = (e: PointerEvent): WeatherPoint => {
+      const m = this.svg.getScreenCTM()!.inverse();
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m);
+      const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+      return {
+        t: clamp(T_RANGE[1] - ((p.x - PAD.l) / (W - PAD.l - PAD.r)) * (T_RANGE[1] - T_RANGE[0]), T_RANGE[0], T_RANGE[1]),
+        s: clamp((H - PAD.b - p.y) / (H - PAD.t - PAD.b), S_RANGE[0], S_RANGE[1]),
+      };
+    };
+    this.svg.addEventListener('pointerdown', (e) => {
+      if (!this.svg.classList.contains('steer')) return;
+      e.stopPropagation();
+      this.svg.setPointerCapture(e.pointerId);
+      this.dragging = true;
+      this.onPress?.();
+      this.onSteer?.(toWeather(e));
+    });
+    this.svg.addEventListener('pointermove', (e) => {
+      if (this.svg.hasPointerCapture(e.pointerId)) this.onSteer?.(toWeather(e));
+    });
+    const release = () => (this.dragging = false);
+    this.svg.addEventListener('pointerup', release);
+    this.svg.addEventListener('pointercancel', release);
+    this.svg.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  /** Steer mode: the diagram becomes a large pad that takes input. */
+  setInteractive(on: boolean) {
+    this.svg.classList.toggle('steer', on);
+  }
+
+  /** The live handle position (Steer mode). */
+  setHandle(w: WeatherPoint | null) {
+    this.handle.style.display = w ? '' : 'none';
+    if (!w) return;
+    this.handle.setAttribute('cx', String(x(w.t)));
+    this.handle.setAttribute('cy', String(y(w.s)));
+    // While dragging, show what is being set; otherwise update() shows the tips.
+    if (this.dragging) this.show(w);
+  }
+
+  private show(w: WeatherPoint) {
+    const text = describeWeather(w);
+    if (text !== this.shown) this.readout.textContent = this.shown = text;
   }
 
   setRecipe(r: FlakeRecipe) {
     this.recipe = r;
-    this.trail.setAttribute('points', r.path.map((p) => `${x(p.t)},${y(p.s)}`).join(' '));
+    this.steered = null;
+    this.trail.setAttribute('points', r.path.map(xy).join(' '));
     this.update(0);
+  }
+
+  /** A steered flake: the path set so far (padded with its last point ahead). */
+  setSteered(codes: Code[]) {
+    this.steered = codes;
+    this.trail.setAttribute('points', padPath(codes).map((c) => xy(dequantize(c))).join(' '));
   }
 
   /** f: crystal radius as a fraction of its final size. */
   update(f: number) {
+    const pts = this.steered ? this.steeredPoints(f) : this.stagePoints(f);
+    if (!pts) return;
+    const cur = pts[pts.length - 1];
+    this.done.setAttribute('points', pts.map(xy).join(' '));
+    this.dot.setAttribute('cx', String(x(cur.t)));
+    this.dot.setAttribute('cy', String(y(cur.s)));
+    if (!this.dragging) this.show(cur);
+  }
+
+  // Same interpolation as the GPU (prepare.wgsl): bucket centres spread over the radius.
+  private steeredPoints(f: number): WeatherPoint[] {
+    const path = padPath(this.steered!).map(dequantize);
+    const k = Math.min(BUCKETS - 1, Math.max(0, f * BUCKETS - 0.5));
+    const i = Math.floor(k);
+    const a = path[i];
+    const b = path[Math.min(i + 1, BUCKETS - 1)];
+    const w = k - i;
+    return [...path.slice(0, i + 1), { t: a.t + (b.t - a.t) * w, s: a.s + (b.s - a.s) * w }];
+  }
+
+  private stagePoints(f: number): WeatherPoint[] | null {
     const r = this.recipe;
-    if (!r) return;
+    if (!r) return null;
     // Stage i is in effect from the end of stage i-1, blending in over BLEND.
     let i = 0;
     while (i + 1 < r.stages.length && f > r.stages[i].until) i++;
@@ -68,9 +178,6 @@ export class WeatherHud {
       const b = r.path[i];
       pts[i] = { t: a.t + (b.t - a.t) * k, s: a.s + (b.s - a.s) * k };
     }
-    const cur = pts[pts.length - 1];
-    this.done.setAttribute('points', pts.map((p) => `${x(p.t)},${y(p.s)}`).join(' '));
-    this.dot.setAttribute('cx', String(x(cur.t)));
-    this.dot.setAttribute('cy', String(y(cur.s)));
+    return pts;
   }
 }
