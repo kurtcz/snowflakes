@@ -47,6 +47,7 @@ import { initNav } from './nav';
 import { initPuzzle, todaysPuzzle } from './puzzle';
 import { initSky } from './sky';
 import { Journal } from './journal';
+import { FlakeSound } from './sound';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -133,7 +134,9 @@ async function main() {
   let recipe: FlakeRecipe;
   let phase: Phase = 'fadeIn';
   let phaseStart = performance.now();
-  let auto = !prototype && query.get('auto') !== '0';
+  // Auto cycles flakes when nobody picked one: a plain visit. A link means someone
+  // chose this flake, so it stays (?auto=1 cycles anyway, ?auto=0 never does).
+  let auto = !prototype && (query.get('auto') === '1' || (query.get('auto') !== '0' && !linked));
   const sigmaOverride = query.has('sigma') ? Number(query.get('sigma')) : null;
   const ringOverride = query.has('ringw') ? Number(query.get('ringw')) : null;
   let stepsPerFrame = 64;
@@ -164,6 +167,14 @@ async function main() {
   const vapourFollows = query.get('vapour') === '1'; // experiment: the path sets the reservoir's vapour too
   const steerState = (codes: Code[]) => ({ table: steerTable(padPath(codes), vapourFollows), committed: codes.length });
   const steerRingRadii = (codes: Code[]) => steerRings(codes).map((f) => f * stopRadius);
+
+  // The flake plays itself (src/sound.ts): the weather at a radius fraction picks each note.
+  const sound = new FlakeSound();
+  const weatherAt = (f: number): WeatherPoint => {
+    if (steer) return dequantize(padPath(steer.codes)[Math.min(BUCKETS - 1, Math.floor(f * BUCKETS))]);
+    const i = recipe.stages.findIndex((st) => f < st.until);
+    return recipe.path[i < 0 ? recipe.path.length - 1 : i];
+  };
 
   // Rewind and branch. Scrubbing needs no copies: every crystal cell keeps the
   // step it attached at, so the renderer hides later cells (view().until). The
@@ -216,6 +227,7 @@ async function main() {
       engine.setRecipe(recipe, recipe.look.ringsAt.map((f) => f * stopRadius), limits);
       hud.setRecipe(recipe);
     }
+    sound.reset(seed);
     if (puzzleMode) return; // the hash would give the answer away
     const url = `${location.pathname}${location.search}#${flakeId()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
@@ -397,6 +409,12 @@ async function main() {
   const autoBtn = document.querySelector<HTMLButtonElement>('#auto')!;
   const syncAuto = () => (autoBtn.textContent = auto ? 'Auto: on' : 'Auto: off');
   syncAuto();
+  // Picking a flake to look at (history, the journal) stops Auto, and Steer won't turn it back on.
+  const stopAuto = () => {
+    auto = false;
+    autoBeforeSteer = false;
+    syncAuto();
+  };
   // Steer and Auto exclude each other: a steered flake waits for the player. Steer
   // switches Auto off, and back on when it ends if it was on before.
   let autoBeforeSteer = false;
@@ -434,6 +452,23 @@ async function main() {
   hud.onPress = () => {
     if (steering && until > 0) branch();
   };
+
+  const soundBtn = document.querySelector<HTMLButtonElement>('#sound')!;
+  sound.onChange = (on, blocked) => {
+    soundBtn.setAttribute('aria-pressed', String(on));
+    soundBtn.textContent = blocked ? 'Sound: click to start' : 'Sound';
+    soundBtn.title = blocked
+      ? 'The browser holds the sound until you click or press a key on the page (M turns it off)'
+      : 'The flake plays itself as it grows (M)';
+  };
+  sound.onChange(sound.enabled, sound.blocked);
+  soundBtn.onclick = (e) => {
+    e.stopPropagation();
+    sound.press();
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'm' && !(e.target instanceof HTMLInputElement)) sound.set(!sound.enabled);
+  });
 
   autoBtn.onclick = () => {
     auto = !auto;
@@ -491,6 +526,7 @@ async function main() {
     if (f === null || (f.seed === recipe.seed && f.n === engine.n && samePath && phase !== 'fadeOut')) return;
     if (history.state === null) history.replaceState({ i: 0 }, '');
     syncBack();
+    stopAuto();
     pending = f;
     if (phase === 'fadeOut') return;
     next();
@@ -621,6 +657,7 @@ async function main() {
       const f = parseHash(id);
       if (!f || id === currentFlake()) return;
       if (steering) setSteering(false);
+      stopAuto();
       history.pushState({ i: historyIndex() + 1 }, '', `${location.pathname}${location.search}#${id}`);
       syncBack();
       pending = f;
@@ -831,7 +868,8 @@ async function main() {
         journal.grown();
       }
     } else if (phase === 'holding') {
-      if (auto && !steering && until === 0 && t > HOLD_MS) next();
+      // The journal open (browsing, or naming a new pin) holds the flake too.
+      if (auto && !steering && until === 0 && !journal.open && t > HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {
@@ -874,6 +912,13 @@ async function main() {
     engine.frame(grow ? stepsPerFrame : 0, view()).then(() => inFlight--);
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
+    if (phase !== 'fadeOut')
+      sound.update(
+        (until ? untilR : stats.radius) / stopRadius,
+        steer ? steerRings(steer.codes) : recipe.look.ringsAt,
+        weatherAt,
+        stats.done,
+      );
     showTimeline(stats);
     syncJournal();
     info.textContent =

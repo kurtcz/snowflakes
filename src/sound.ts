@@ -1,0 +1,248 @@
+// The flake plays itself: growth becomes a short ambient piece. The radius is
+// split into BUCKETS, as the steered path is; each bucket the shown crystal
+// passes rings one note, so a flake is always the same 48 notes whatever the
+// frame rate, and a rewind plays them back. The note comes from the weather at
+// that radius: the register falls as the crystal spreads out, colder air
+// lifts it, humid air (dendrites) brightens the tone and adds a sparkle an
+// octave up, dry air (plates) gives a soft glass bell. Each growth ring
+// strikes a deep chime, and the finished flake a closing chord.
+
+import { T_RANGE, mulberry32, type WeatherPoint } from './params';
+import { BUCKETS } from './steer';
+
+const PENTATONIC = [0, 2, 4, 7, 9];
+const ROOTS = [57, 60, 62, 64, 55]; // A, C, D, E, G (MIDI) — one per seed
+const STORAGE = 'snowflakes.sound';
+
+const midiHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
+
+export class FlakeSound {
+  private ctx: AudioContext | null = null;
+  private out: GainNode | null = null;
+  private wet: GainNode | null = null;
+  private on = localStorage.getItem(STORAGE) === '1';
+  private bucket = 0; // buckets of the shown radius already played
+  private shownF = 0;
+  private finished = false;
+  private seed = 0;
+  private root = 60;
+  private wokeAt = -Infinity; // when a gesture last found the audio blocked
+  /** Called when the setting or the audio's state changes (to sync a button). */
+  onChange: ((on: boolean, blocked: boolean) => void) | null = null;
+
+  constructor() {
+    // A stored "on" tries to start at once: it plays where the browser allows
+    // autoplay for the site, and otherwise waits, blocked, for the first gesture.
+    if (this.on) this.ensure();
+    const wake = () => {
+      if (!this.on) return;
+      if (this.blocked) this.wokeAt = performance.now();
+      this.ensure();
+    };
+    // Browsers differ in which events count as a gesture (Safari: not pointerdown).
+    for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'touchend'])
+      addEventListener(type, wake, { capture: true });
+  }
+
+  get enabled() {
+    return this.on;
+  }
+
+  /** On, but the browser hasn't let the audio start yet (autoplay rules). */
+  get blocked() {
+    return this.on && this.ctx?.state !== 'running';
+  }
+
+  /**
+   * The Sound button: while it reads "click to start" a press starts the audio
+   * rather than turning it off (the gesture's earlier events may already have
+   * started resuming it).
+   */
+  press() {
+    if (this.on && (this.blocked || performance.now() - this.wokeAt < 1000)) {
+      this.wokeAt = -Infinity;
+      this.ensure();
+    } else this.set(!this.on);
+  }
+
+  private changed() {
+    this.onChange?.(this.on, this.blocked);
+  }
+
+  /** Turned on outside a gesture, the audio may stay blocked until one (browsers' autoplay rules). */
+  set(on: boolean) {
+    this.on = on;
+    localStorage.setItem(STORAGE, on ? '1' : '0');
+    if (on) this.ensure();
+    if (this.out && this.ctx) {
+      const t = this.ctx.currentTime;
+      this.out.gain.cancelScheduledValues(t);
+      this.out.gain.setTargetAtTime(on ? 0.5 : 0, t, 0.08);
+    }
+    this.changed();
+  }
+
+  /** A new flake: forget what was played. */
+  reset(seed: number) {
+    this.seed = seed;
+    this.root = ROOTS[seed % ROOTS.length];
+    this.bucket = 0;
+    this.shownF = 0;
+    this.finished = false;
+  }
+
+  /**
+   * The crystal shown now reaches radius fraction f (growing, or scrubbed back
+   * and forth). Plays the notes of the buckets passed since the last call,
+   * and a chime for each ring crossed. `weather(f)` gives the air at f.
+   */
+  update(f: number, rings: number[], weather: (f: number) => WeatherPoint, done: boolean) {
+    const target = Math.min(BUCKETS, Math.floor(Math.min(1, f) * BUCKETS + 1e-6));
+    const from = this.shownF;
+    this.shownF = f;
+    if (target === this.bucket && done === this.finished) return;
+    const ctx = this.live();
+    const step = target > this.bucket ? 1 : -1;
+    // Buckets passed this frame, oldest first; a big jump (a fast scrub) keeps the last few.
+    const passed: number[] = [];
+    for (let b = this.bucket; b !== target; b += step) passed.push(step > 0 ? b : b - 1);
+    this.bucket = target;
+    const chimes = rings.filter((r) => (r > from && r <= f) || (r <= from && r > f));
+    const wasDone = this.finished;
+    this.finished = done;
+    if (!ctx) return;
+    const now = ctx.currentTime + 0.02;
+    const play = passed.slice(-4);
+    const gap = Math.min(0.09, 0.3 / play.length);
+    play.forEach((b, i) => this.note(b, weather, now + i * gap));
+    chimes.forEach((_, i) => this.chime(now + 0.05 + i * 0.3));
+    if (done && !wasDone && step >= 0) this.chord(now + play.length * gap + 0.25);
+  }
+
+  private ensure() {
+    if (!this.ctx) {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -18;
+      comp.ratio.value = 4;
+      comp.connect(ctx.destination);
+      const out = ctx.createGain();
+      out.gain.value = this.on ? 0.5 : 0;
+      out.connect(comp);
+      // A cold, long room: noise with an exponential tail.
+      const verb = ctx.createConvolver();
+      const len = Math.floor(ctx.sampleRate * 3.2);
+      const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+      const rand = mulberry32(0x5eed);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = ir.getChannelData(ch);
+        for (let i = 0; i < len; i++) d[i] = (rand() * 2 - 1) * Math.exp((-i / len) * 7);
+      }
+      verb.buffer = ir;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.45;
+      wet.connect(verb).connect(out);
+      ctx.onstatechange = () => this.changed();
+      this.ctx = ctx;
+      this.out = out;
+      this.wet = wet;
+    }
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); // refused without a gesture
+  }
+
+  private live(): AudioContext | null {
+    return this.on && this.ctx && this.ctx.state === 'running' ? this.ctx : null;
+  }
+
+  /** One voice: a few partials with exponential decays, dry and into the room. */
+  private voice(hz: number, at: number, opts: { gain: number; decay: number; partials: [number, number][]; pan: number }) {
+    const ctx = this.ctx!;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(opts.gain, at + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + opts.decay);
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = opts.pan;
+    env.connect(pan);
+    pan.connect(this.out!);
+    pan.connect(this.wet!);
+    for (const [ratio, amp] of opts.partials) {
+      const f = hz * ratio;
+      if (f > 16000) continue;
+      const osc = ctx.createOscillator();
+      osc.frequency.value = f;
+      const g = ctx.createGain();
+      // Higher partials die away sooner, as in a struck bar.
+      g.gain.setValueAtTime(amp, at);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + opts.decay / Math.sqrt(ratio));
+      osc.connect(g).connect(env);
+      osc.start(at);
+      osc.stop(at + opts.decay + 0.05);
+    }
+  }
+
+  // A bucket's seeded wobble, in scale degrees (−2 … 2).
+  private wobble(b: number) {
+    return Math.floor(mulberry32((this.seed ^ Math.imul(b + 7, 0x85ebca6b)) >>> 0)() * 5) - 2;
+  }
+
+  // Scale degree: falls two octaves from centre to rim, colder air lifts it, plus the wobble.
+  private degree(b: number, w: WeatherPoint) {
+    const f = (b + 0.5) / BUCKETS;
+    const cold = (T_RANGE[1] - w.t) / (T_RANGE[1] - T_RANGE[0]); // 0 warm … 1 cold
+    return Math.round(12 - f * 9 + (cold - 0.5) * 4) + this.wobble(b);
+  }
+
+  // The degree played at bucket b: a note that would repeat the one before steps
+  // aside. Worked out from the centre each time, so a rewind plays the same notes.
+  private melody(b: number, weather: (f: number) => WeatherPoint) {
+    let prev = NaN;
+    let d = 0;
+    for (let i = 0; i <= b; i++) {
+      d = this.degree(i, weather((i + 0.5) / BUCKETS));
+      if (d === prev) d += this.wobble(i) >= 0 ? 1 : -1;
+      prev = d;
+    }
+    return d;
+  }
+
+  private note(b: number, weather: (f: number) => WeatherPoint, at: number) {
+    const w = weather((b + 0.5) / BUCKETS);
+    const rand = mulberry32((this.seed ^ Math.imul(b + 1, 0x9e3779b1)) >>> 0);
+    const s = Math.min(1, Math.max(0, w.s));
+    const degree = this.melody(b, weather);
+    const midi = this.root + 12 * Math.floor(degree / 5) + PENTATONIC[((degree % 5) + 5) % 5];
+    const hz = midiHz(midi);
+    const pan = Math.sin(b * 2.39996) * 0.45; // golden angle: notes spread round the stereo field
+    // Humid: a music-box comb (bright, inharmonic). Dry: a glass bell (pure, slow).
+    const partials: [number, number][] = [
+      [1, 1],
+      [2.76, 0.15 + 0.35 * s],
+      [5.4, 0.25 * s * s],
+      [8.93, 0.12 * s * s * s],
+    ];
+    this.voice(hz, at, { gain: 0.16, decay: 1.2 + (1 - s) * 1.8, partials, pan });
+    if (s > 0.7 && rand() < (s - 0.7) * 2.5) {
+      this.voice(hz * 2, at + 0.06, { gain: 0.05, decay: 0.6, partials: [[1, 1], [2.76, 0.3]], pan: -pan });
+    }
+  }
+
+  private chime(at: number) {
+    const hz = midiHz(this.root - 12);
+    this.voice(hz, at, { gain: 0.22, decay: 5, partials: [[1, 1], [2.0, 0.35], [3.01, 0.2], [4.17, 0.12]], pan: 0 });
+  }
+
+  private chord(at: number) {
+    // Root, fifth below, octave and the scale's third: an open, unresolved close.
+    for (const [i, semis] of [-12, -5, 0, 4].entries()) {
+      this.voice(midiHz(this.root + semis), at + i * 0.12, {
+        gain: 0.1,
+        decay: 6,
+        partials: [[1, 1], [2, 0.2], [3, 0.08]],
+        pan: (i - 1.5) * 0.25,
+      });
+    }
+  }
+}

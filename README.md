@@ -45,6 +45,12 @@ share sheet (with a PNG where supported), otherwise copies the link ·
 **Detail**: lattice size, Auto → Low (384) → Medium (512) → High (768) → Max
 (1024); regrows the current flake at the new size.
 
+Auto is on for a plain visit, the screensaver use. Picking a flake to look at
+turns it off, so that flake stays on screen: opening or pasting a link (in a new tab or
+over the open one), Back/Forward, and Grow in the journal. While the journal
+is open (also while naming a new pin), Auto waits instead of moving on, and
+so it does during a rewind and in Steer.
+
 W / **Steer**: you set the weather instead of the seed. The diagram grows into a
 pad; drag on it while the flake grows and the crystal records every move. Growth
 is paced to about 10 s, and waits for you rather than guessing ahead. Once the
@@ -85,6 +91,22 @@ something else (the iOS app's Save is the share sheet already). A card for a
 flake not on screen grows it first.
 Whoever opens the link can pin the flake in their own journal, and remix a
 steered one with Rewind and Branch.
+
+M / **Sound**: the flake plays itself (`src/sound.ts`, Web Audio, off until
+turned on). The setting is remembered, and the sound starts with the page where
+the browser allows autoplay for the site (in Firefox: the icon left of the
+address, Autoplay → Allow Audio and Video). Elsewhere browsers hold it until the
+first click or key press, and the button reads **Sound: click to start**. The radius
+is split into the same 48 buckets as a steered path, and each bucket the crystal
+grows through rings one note from a pentatonic scale, so every flake is the
+same short piece, whatever the frame rate. The note comes from the weather at
+that radius: the register falls from the centre to the rim, colder air lifts
+it, humid air (dendrites) gives a bright, music-box tone with an occasional
+sparkle an octave up, and dry air (plates) a soft glass bell that rings longer.
+A seeded wobble makes the melody, and a note never repeats the one before. The
+seed picks the key. Each growth ring strikes a deep chime and the finished flake
+a closing chord. Rewinding plays the notes the bar passes, so dragging it
+replays the piece, and a steered flake follows your drags.
 
 Work grows roughly with the cube of the lattice size, so **Auto** measures the
 GPU first: a short benchmark (a few hundred ms, cached in `localStorage`) gives
@@ -136,7 +158,7 @@ day, so everyone gets the same flake. Known limit: thunderstorm clouds are
 smaller than the forecast's grid, so the tropics rarely get a flake, though
 their storms are full of ice.
 
-URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake,
+URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake, `?auto=1` cycle even from a link,
 `?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height.
 
 ## Native apps (Tauri)
@@ -203,6 +225,7 @@ Platform notes:
 - `src/puzzle.ts` — the Reverse-the-weather prototype (`?puzzle`): regions, targets, its panel
 - `src/sky.ts` — the Today's-flake prototype (`?sky`): forecast to weather path, the fall, its panel
 - `src/journal.ts` — the journal of pinned flakes, its panel and the specimen card
+- `src/sound.ts` — the flake plays itself: notes from the weather at each radius, ring chimes
 - `src/nav.ts` — the switcher between the demo and the prototypes
 - `src/main.ts` — loop and UI
 - `src/platform.ts` — web vs. native differences: logging, Save, the Android bridge
@@ -213,8 +236,8 @@ Platform notes:
 ## Ideas: from demo to toy or game
 
 Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
-and branch, without the time-lapse export), and so is the first half of C (the
-journal and specimen cards). Ideas A and 4
+and branch, without the time-lapse export), and so are the first half of C (the
+journal and specimen cards) and the second half of 3 (the flake plays itself). Ideas A and 4
 have prototypes (`?puzzle`, parked, and `?sky`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
@@ -234,7 +257,7 @@ through, so hand that weather to the player instead of a random walk.
    one arm grows differently from the others while you watch. Real flakes stay
    six-fold because the air is uniform at their scale, so this is a toy mode
    that breaks the realism on purpose. Slow and tactile.
-3. **Sound into flakes.** Audio drives the weather path (bass → temperature,
+3. **Sound into flakes.** *(Second half built as Sound.)* Audio drives the weather path (bass → temperature,
    loudness → supersaturation): "what does this song look like as a
    snowflake?" Or the reverse: the flake plays itself as it grows. Cells
    freezing on the growth front trigger soft music-box or glass-harp notes
@@ -324,7 +347,7 @@ its two halves differ a lot in cost.
 | 3 | **Today's flake over your city** (4) | S | Unique and scientifically honest, and new every day. Turning a forecast profile into a weather path is easy once 1 exists. Needs location and network, so the offline app falls back to a random sky. |
 | 4 | **Journal and specimen cards** (C, first half) *(built)* | S | The sharing loop: name it, pin it, send a card that regrows the flake. Mostly UI on top of seeds and paths that already exist. |
 | 5 | **Reverse the weather** (A) | M | The only idea with a daily reason to come back, and it teaches the Nakaya diagram, but the prototype felt like guessing: a humid centre decides how the rim looks, so a path can't be read slot by slot (see A). Needs a fix for that before a similarity score is worth building. |
-| 6 | **The flake plays itself** (3, second half) | S | Web Audio and the radius the GPU already reports are enough for notes pitched by radius and ring chimes. Turns watching into listening. |
+| 6 | **The flake plays itself** (3, second half) *(built)* | S | Web Audio and the radius the GPU already reports are enough for notes pitched by radius and ring chimes. Turns watching into listening. |
 | 7 | **Songs as flakes** (3, first half) | S–M after steering | "What does this song look like as a snowflake?" is the most shareable question on the list. Analyse a song the user picks (or listen through the mic) into a weather path over the song's length: bass → temperature, loudness → supersaturation, so choruses grow branches and quiet passages grow plates. The path is plain data, so the link regrows the flake without the audio. Streaming apps can't be tapped, so it takes local files or the mic. |
 | 8 | **Morphology map** (9) | M | Makes the diagram tangible, and is beautiful as a poster. Needs many small lattices in one dispatch, which then also gives 7 and 10. |
 | 9 | **Names as seeds** (5) | S | An afternoon's work, giftable. SVG/STL export for ornaments is extra and could come later. |
