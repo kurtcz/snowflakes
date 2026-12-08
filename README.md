@@ -122,3 +122,35 @@ Platform notes:
 - `public/` — web app manifest, icons, service worker (`sw.js`)
 - `src-tauri/` — the native shell (Rust entry point, config, capabilities, icons,
   generated Xcode and Gradle projects in `gen/`)
+
+## Working titles
+
+Ranked by preference. ✦ marks suggestions added to the original list. Nothing
+here has been checked against app stores, domains or trademarks yet.
+
+A general caution: in English slang "flake" means an unreliable person, and
+"flaky" means unreliable software. Names that put "flake" up front carry a
+little of that.
+
+| # | Name | Associations |
+|---|------|--------------|
+| 1 | **Flakeidoscope** | Kaleidoscope: six-fold mirrored symmetry, endless patterns that never repeat, colour. Fits the app best. Long, and the spelling is not obvious from hearing it. |
+| 2 | **Sixfold** ✦ | The six-fold symmetry every snow crystal shares; calm, elegant, short. Doesn't say "snow" on its own, so it needs an icon or a subtitle. |
+| 3 | **Nakaya** ✦ | Ukichiro Nakaya, the physicist who first grew snow crystals in a lab and mapped shapes to temperature and humidity. The app's weather diagram is his. He called snow crystals "letters sent from heaven". Quiet and scientific; unknown to most people. |
+| 4 | **Flakefinity** | Infinity: endless generation, no two alike. Clear promise, easy to say. |
+| 5 | **Never Twice** ✦ | "No two snowflakes are alike", the idea behind the app. Works as a title or a tagline. |
+| 6 | **Flakeometry** | Geometry: hexagonal lattice, symmetry, the maths behind the beauty. Slightly educational in tone. |
+| 7 | **Bentley** ✦ | Wilson "Snowflake" Bentley, who took the first snowflake photomicrographs in 1885; the rendering imitates that kind of macro photography. Also a car brand, which dominates searches. |
+| 8 | **Flaktal** | Fractal: branching dendrites, self-similarity. Short and techy, but reads as "Flak" (anti-aircraft fire), and the pronunciation is unclear. |
+| 9 | **Hexflake** ✦ | Hexagonal lattice and the Koch snowflake curve from maths. Simple; a little technical. |
+| 10 | **FlakeForge** | Forging: crafted, made to order; alliteration. Fire and metal sit oddly with ice, and "Forge" is common in developer tools. |
+| 11 | **Flaktory** | Factory: endless production line. Industrial, against the delicacy of the subject; also reads as "Flak". |
+| 12 | **Showflakery** | Show + snowflake + -ery: a gallery or showcase. Easily mistaken for a typo of "Snowflakery". |
+| 13 | **Flakify** | Verb: turn anything into a flake. Sounds like a photo filter, and close to "flaky". |
+| 14 | **Flaketastic** | Fantastic: playful and upbeat, but generic and childish for an app that aims at realism. |
+| 15 | **Flakeuphoria** | Euphoria: delight, being overwhelmed by beauty. Hard to spell and say. |
+| 16 | **Flakemania** | Mania: craze, collecting, a little obsessive. Generic, and sounds like a game. |
+| 17 | **Flaklet** | Small flake; "-let" suggests something tiny or a code library. Undersells the app. |
+| 18 | **Flake-o-Matic** | A retro vending machine that churns out flakes. Kitsch; hyphens are awkward in store listings. |
+| 19 | **Flake It!** | "Make it", but also "fake it", the opposite of grown, real flakes. |
+| 20 | **Flake-a-Doodle** | Cock-a-doodle-doo, doodling: childish scribbles, against the realism. |
