@@ -118,28 +118,7 @@ export function recipeFromSeed(seed: number): FlakeRecipe {
   return { seed, stages, hue, rotation, regimes, look };
 }
 
-const KEYS: (keyof GrowthParams)[] = ['rho', 'beta', 'alpha', 'theta', 'kappa', 'mu', 'gamma', 'sigma'];
-
-/** Parameters at a given radius fraction, with smooth blends between stages. */
-export function paramsAt(recipe: FlakeRecipe, f: number): GrowthParams {
-  const st = recipe.stages;
-  let i = 0;
-  while (i < st.length - 1 && f > st[i].until) i++;
-  const cur = st[i].params;
-  if (i === 0) return cur;
-  const prev = st[i - 1].params;
-  const blend = 0.06;
-  const t = Math.min(1, (f - st[i - 1].until) / blend);
-  const s = t * t * (3 - 2 * t);
-  const out = { ...cur };
-  for (const k of KEYS) {
-    // Blend in log space: parameters span orders of magnitude.
-    const a = prev[k];
-    const b = cur[k];
-    out[k] = a > 0 && b > 0 ? Math.exp(Math.log(a) * (1 - s) + Math.log(b) * s) : a * (1 - s) + b * s;
-  }
-  return out;
-}
+// Stages are blended by radius on the GPU (shaders/prepare.wgsl).
 
 export function randomSeed(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0];

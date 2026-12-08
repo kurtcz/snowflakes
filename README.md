@@ -6,9 +6,10 @@ freezing, attachment, melting) and rendered as a thin, back-lit plate of ice.
 
 Each seed picks a "weather path" — 1–3 growth regimes blended by crystal radius —
 the way a real flake records the conditions it fell through. The seed is in the
-URL hash, so any flake can be shared and regrown. (Not yet bit-exact: stage
-switches follow the GPU's radius readback, which lags by a frame-rate-dependent
-number of steps.)
+URL hash, so any flake can be shared and regrown exactly: stage blending, the
+simulation window, growth rings and stopping are all decided on the GPU from the
+crystal's own radius, so the result does not depend on frame rate (bit-identical
+on the same GPU).
 
 The rendering imitates snowflake macro photography: refraction of a coloured
 backlight, relief, rim and specular light, thin-film tints, growth-ring ridges
@@ -32,6 +33,7 @@ URL options: `?n=1024` lattice size, `?auto=0` stay on one flake,
 
 ## Layout
 
+- `src/shaders/prepare.wgsl` — per-step parameters and dispatch size, from the radius
 - `src/shaders/sim.wgsl` — the growth model (two passes per step)
 - `src/shaders/height.wgsl` — state → render texture
 - `src/shaders/shade.wgsl` — ice + backlight shading to an HDR scene texture

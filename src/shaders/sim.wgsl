@@ -13,34 +13,14 @@
 //   diffuseFreeze : A -> B   (diffusion, then freezing on boundary cells)
 //   attachMelt    : B -> A   (attachment, melting, noise)
 
-struct Params {
-  n: u32,
-  seed: u32,
-  origin: u32,   // corner of the active window (same for q and r)
-  activeR: u32,  // vapour reservoir radius; grows with the crystal
+// Recipe, Cur, Step and the stats slots are defined in common.wgsl; prepare.wgsl
+// fills Cur before each step.
 
-  rho: f32,
-  beta: f32,
-  alpha: f32,
-  theta: f32,
-  kappa: f32,
-  mu: f32,
-  gamma: f32,
-  sigma: f32,
-  limitR: u32,   // crystal never grows past this hex radius
-  _pad0: u32,
-  _pad1: u32,
-  _pad2: u32,
-};
-
-struct Step {
-  index: u32,
-};
-
-@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(0) var<uniform> R: Recipe;
 @group(0) @binding(1) var<storage, read> src: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> dst: array<vec4f>;
-@group(0) @binding(3) var<storage, read_write> stats: array<atomic<u32>, 4>;
+@group(0) @binding(3) var<storage, read_write> stats: array<atomic<u32>, ST_COUNT>;
+@group(0) @binding(4) var<storage, read> C: Cur;
 @group(1) @binding(0) var<uniform> S: Step;
 
 const NB = array<vec2i, 6>(
@@ -48,12 +28,12 @@ const NB = array<vec2i, 6>(
 );
 
 fn idx(p: vec2i) -> u32 {
-  return u32(p.y) * P.n + u32(p.x);
+  return u32(p.y) * R.n + u32(p.x);
 }
 
 // Hex distance from the lattice centre.
 fn hexDist(p: vec2i) -> i32 {
-  let c = i32(P.n / 2u);
+  let c = i32(R.n / 2u);
   let dq = p.x - c;
   let dr = p.y - c;
   return max(max(abs(dq), abs(dr)), abs(dq + dr));
@@ -62,15 +42,15 @@ fn hexDist(p: vec2i) -> i32 {
 // Cells on (or beyond) this hex radius form a vapour reservoir held at rho.
 // Only a window around the crystal is simulated, which keeps early growth fast.
 fn reservoirRadius() -> i32 {
-  return min(i32(P.n / 2u) - 2, i32(P.activeR));
+  return min(i32(R.n / 2u) - 2, i32(C.activeR));
 }
 
 fn cellOf(gid: vec3u) -> vec2i {
-  return vec2i(gid.xy + vec2u(P.origin));
+  return vec2i(gid.xy + vec2u(C.origin));
 }
 
 fn inside(p: vec2i) -> bool {
-  return p.x < i32(P.n) && p.y < i32(P.n);
+  return p.x < i32(R.n) && p.y < i32(R.n);
 }
 
 // Neighbour sums are accumulated in fixed point: integer addition is
@@ -98,7 +78,7 @@ fn diffuseFreeze(@builtin(global_invocation_id) gid: vec3u) {
   let s = src[k];
 
   if (hexDist(p) >= reservoirRadius()) {
-    dst[k] = vec4f(0.0, 0.0, 0.0, P.rho);
+    dst[k] = vec4f(0.0, 0.0, 0.0, R.rho);
     return;
   }
   if (s.x > 0.0) {
@@ -127,8 +107,8 @@ fn diffuseFreeze(@builtin(global_invocation_id) gid: vec3u) {
   // Freezing: on boundary cells, 1-kappa of the vapour becomes boundary mass,
   // kappa becomes quasi-liquid.
   if (crystalNb > 0u) {
-    b += (1.0 - P.kappa) * d;
-    c += P.kappa * d;
+    b += (1.0 - C.kappa) * d;
+    c += C.kappa * d;
     d = 0.0;
   }
   dst[k] = vec4f(0.0, b, c, d);
@@ -158,9 +138,9 @@ fn attachMelt(@builtin(global_invocation_id) gid: vec3u) {
   if (crystalNb == 0u) {
     // Interior vapour: only noise.
     var d = s.w;
-    if (P.sigma > 0.0) {
-      let h = hash(k ^ hash(S.index ^ P.seed));
-      d *= select(1.0 - P.sigma, 1.0 + P.sigma, (h & 1u) == 1u);
+    if (R.sigma > 0.0) {
+      let h = hash(k ^ hash(S.index ^ R.seed));
+      d *= select(1.0 - R.sigma, 1.0 + R.sigma, (h & 1u) == 1u);
     }
     dst[k] = vec4f(0.0, s.y, s.z, d);
     return;
@@ -169,23 +149,23 @@ fn attachMelt(@builtin(global_invocation_id) gid: vec3u) {
   // Attachment.
   var attach = false;
   if (crystalNb <= 2u) {
-    attach = s.y >= P.beta;
+    attach = s.y >= C.beta;
   } else if (crystalNb == 3u) {
-    attach = s.y >= 1.0 || (vapourNb < P.theta && s.y >= P.alpha);
+    attach = s.y >= 1.0 || (vapourNb < C.theta && s.y >= C.alpha);
   } else {
     attach = true;
   }
 
-  if (attach && hexDist(p) <= i32(P.limitR)) {
+  if (attach && hexDist(p) <= i32(R.limitR)) {
     dst[k] = vec4f(f32(S.index) + 1.0, s.y + s.z, 0.0, 0.0);
-    atomicMax(&stats[0], u32(hexDist(p)));
-    atomicAdd(&stats[1], 1u);
+    atomicMax(&stats[ST_RADIUS], u32(hexDist(p)));
+    atomicAdd(&stats[ST_CELLS], 1u);
     return;
   }
 
   // Melting: boundary and quasi-liquid mass partially return to vapour.
-  let b = (1.0 - P.mu) * s.y;
-  let c = (1.0 - P.gamma) * s.z;
-  let d = s.w + P.mu * s.y + P.gamma * s.z;
+  let b = (1.0 - C.mu) * s.y;
+  let c = (1.0 - C.gamma) * s.z;
+  let d = s.w + C.mu * s.y + C.gamma * s.z;
   dst[k] = vec4f(0.0, b, c, d);
 }

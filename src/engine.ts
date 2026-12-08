@@ -1,10 +1,22 @@
+import commonCode from './shaders/common.wgsl?raw';
+import prepareCode from './shaders/prepare.wgsl?raw';
 import simCode from './shaders/sim.wgsl?raw';
 import heightCode from './shaders/height.wgsl?raw';
 import shadeCode from './shaders/shade.wgsl?raw';
 import postCode from './shaders/post.wgsl?raw';
-import type { GrowthParams, Look } from './params';
+import type { FlakeRecipe, Look } from './params';
 
 const MAX_STEPS_PER_FRAME = 1024;
+const STATS_BYTES = 64; // ST_COUNT u32s, see common.wgsl
+
+/** Growth limits that are part of a flake's definition (evaluated on the GPU). */
+export interface GrowthLimits {
+  limitR: number; // stop once the crystal reaches this hex radius ...
+  grace: number; // ... plus this many steps, so the tips can fill in
+  maxSteps: number;
+  stall: number; // stop after this many steps without radius growth
+  sigma?: number; // noise override
+}
 const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
 
 const SCENE_FORMAT: GPUTextureFormat = 'rgba16float';
@@ -39,7 +51,12 @@ interface SceneTarget {
 export interface Stats {
   radius: number;
   cells: number;
+  done: boolean;
+  doneStep: number;
+  rings: number[]; // step at which each ring radius was reached (0 = not yet)
 }
+
+const EMPTY_STATS: Stats = { radius: 0, cells: 1, done: false, doneStep: 0, rings: [0, 0, 0, 0] };
 
 /** GPU snow crystal growth (Gravner–Griffeath) plus the photographic renderer. */
 export class Engine {
@@ -49,12 +66,16 @@ export class Engine {
   private device: GPUDevice;
   private context: GPUCanvasContext;
   private state: GPUBuffer[];
-  private params: GPUBuffer;
+  private recipeBuf: GPUBuffer;
+  private curBuf: GPUBuffer;
+  private argsBuf: GPUBuffer;
+  private preparePipe: GPUComputePipeline;
+  private prepareBG: GPUBindGroup;
   private stepBuf: GPUBuffer;
   private stats: GPUBuffer;
   private statsRead: GPUBuffer;
   private statsPending = false;
-  private lastStats: Stats = { radius: 0, cells: 1 };
+  private lastStats: Stats = EMPTY_STATS;
   private diffusePipe: GPUComputePipeline;
   private attachPipe: GPUComputePipeline;
   private simBG: GPUBindGroup[];
@@ -74,11 +95,6 @@ export class Engine {
   private format: GPUTextureFormat;
   private rho = 0.6;
   private generation = 0;
-  private activeR = 8;
-
-  private get origin(): number {
-    return Math.max(0, Math.floor(this.n / 2) - this.activeR - 2);
-  }
 
   constructor(device: GPUDevice, context: GPUCanvasContext, format: GPUTextureFormat, n: number) {
     this.device = device;
@@ -91,21 +107,24 @@ export class Engine {
     this.state = [0, 1].map(() =>
       device.createBuffer({ size: cells * 16, usage: S.STORAGE | S.COPY_DST | S.COPY_SRC }),
     );
-    this.params = device.createBuffer({ size: 64, usage: S.UNIFORM | S.COPY_DST });
+    this.recipeBuf = device.createBuffer({ size: 160, usage: S.UNIFORM | S.COPY_DST });
+    this.curBuf = device.createBuffer({ size: 48, usage: S.STORAGE });
+    this.argsBuf = device.createBuffer({ size: 12, usage: S.STORAGE | S.INDIRECT });
     this.stepBuf = device.createBuffer({
       size: MAX_STEPS_PER_FRAME * STEP_STRIDE,
       usage: S.UNIFORM | S.COPY_DST,
     });
-    this.stats = device.createBuffer({ size: 16, usage: S.STORAGE | S.COPY_SRC | S.COPY_DST });
-    this.statsRead = device.createBuffer({ size: 16, usage: S.MAP_READ | S.COPY_DST });
+    this.stats = device.createBuffer({ size: STATS_BYTES, usage: S.STORAGE | S.COPY_SRC | S.COPY_DST });
+    this.statsRead = device.createBuffer({ size: STATS_BYTES, usage: S.MAP_READ | S.COPY_DST });
 
-    const simModule = device.createShaderModule({ code: simCode });
+    const simModule = device.createShaderModule({ code: commonCode + simCode });
     const simLayout0 = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
         { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
         { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
       ],
     });
     const simLayout1 = device.createBindGroupLayout({
@@ -133,16 +152,39 @@ export class Engine {
       device.createBindGroup({
         layout: simLayout0,
         entries: [
-          { binding: 0, resource: { buffer: this.params } },
+          { binding: 0, resource: { buffer: this.recipeBuf } },
           { binding: 1, resource: { buffer: this.state[a] } },
           { binding: 2, resource: { buffer: this.state[b] } },
           { binding: 3, resource: { buffer: this.stats } },
+          { binding: 4, resource: { buffer: this.curBuf } },
         ],
       }),
     );
     this.stepBG = device.createBindGroup({
       layout: simLayout1,
       entries: [{ binding: 0, resource: { buffer: this.stepBuf, size: 4 } }],
+    });
+
+    const prepLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+      ],
+    });
+    this.preparePipe = device.createComputePipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [prepLayout, simLayout1] }),
+      compute: { module: device.createShaderModule({ code: commonCode + prepareCode }), entryPoint: 'main' },
+    });
+    this.prepareBG = device.createBindGroup({
+      layout: prepLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.recipeBuf } },
+        { binding: 1, resource: { buffer: this.stats } },
+        { binding: 2, resource: { buffer: this.curBuf } },
+        { binding: 3, resource: { buffer: this.argsBuf } },
+      ],
     });
 
     // Height texture.
@@ -245,20 +287,34 @@ export class Engine {
     const k = (c * n + c) * 4;
     data.set([1, 1, 0, 0], k);
     this.device.queue.writeBuffer(this.state[0], 0, data);
-    this.device.queue.writeBuffer(this.stats, 0, new Uint32Array([0, 1, 0, 0]));
+    const st = new Uint32Array(STATS_BYTES / 4);
+    st[1] = 1;
+    this.device.queue.writeBuffer(this.stats, 0, st);
     this.step = 0;
-    this.lastStats = { radius: 0, cells: 1 };
+    this.lastStats = EMPTY_STATS;
     this.generation++;
   }
 
-  /** activeR: radius of the simulated window (vapour reservoir beyond it). */
-  setParams(p: GrowthParams, seed: number, activeR: number, limitR: number): void {
-    this.activeR = Math.max(8, Math.min(this.maxRadius, Math.floor(activeR)));
-    const buf = new ArrayBuffer(64);
-    new Uint32Array(buf, 0, 4).set([this.n, seed >>> 0, this.origin, this.activeR]);
-    new Float32Array(buf, 16, 8).set([p.rho, p.beta, p.alpha, p.theta, p.kappa, p.mu, p.gamma, p.sigma]);
-    new Uint32Array(buf, 48, 1).set([Math.min(limitR, this.maxRadius - 2)]);
-    this.device.queue.writeBuffer(this.params, 0, buf);
+  /**
+   * Upload a flake's growth definition. Stage blending, the simulation window,
+   * ring steps and stopping are all evaluated on the GPU (prepare.wgsl), so the
+   * same recipe grows the same crystal however the steps are batched.
+   */
+  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits): void {
+    const st = recipe.stages;
+    if (st.length > 3) throw new Error('at most 3 stages');
+    const buf = new ArrayBuffer(160);
+    const u = new Uint32Array(buf);
+    const f = new Float32Array(buf);
+    const limitR = Math.min(Math.floor(lim.limitR), this.maxRadius - 2);
+    u.set([this.n, recipe.seed >>> 0, limitR, this.maxRadius, st.length, lim.maxSteps, lim.stall, lim.grace]);
+    f.set([st[0].params.rho, lim.sigma ?? st[0].params.sigma, 0.06, 0], 8);
+    f.set([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9), 12);
+    st.forEach(({ params: p, until }, i) => {
+      f.set([p.beta, p.alpha, p.theta, p.kappa], 16 + i * 4);
+      f.set([p.mu, p.gamma, until, 0], 28 + i * 4);
+    });
+    this.device.queue.writeBuffer(this.recipeBuf, 0, buf);
   }
 
   /** Encode `count` model steps. */
@@ -269,16 +325,20 @@ export class Engine {
     for (let i = 0; i < count; i++) steps[(i * STEP_STRIDE) / 4] = this.step + i;
     this.device.queue.writeBuffer(this.stepBuf, 0, steps);
 
-    const wg = Math.ceil(Math.min(this.n - this.origin, 2 * this.activeR + 5) / 16);
+    // prepare picks this step's parameters and window size, then the two model
+    // passes dispatch indirectly over that window (zero workgroups once done).
     const pass = encoder.beginComputePass();
     for (let i = 0; i < count; i++) {
       pass.setBindGroup(1, this.stepBG, [i * STEP_STRIDE]);
+      pass.setPipeline(this.preparePipe);
+      pass.setBindGroup(0, this.prepareBG);
+      pass.dispatchWorkgroups(1);
       pass.setPipeline(this.diffusePipe);
       pass.setBindGroup(0, this.simBG[0]);
-      pass.dispatchWorkgroups(wg, wg);
+      pass.dispatchWorkgroupsIndirect(this.argsBuf, 0);
       pass.setPipeline(this.attachPipe);
       pass.setBindGroup(0, this.simBG[1]);
-      pass.dispatchWorkgroups(wg, wg);
+      pass.dispatchWorkgroupsIndirect(this.argsBuf, 0);
     }
     pass.end();
     this.step += count;
@@ -414,7 +474,7 @@ export class Engine {
   /** Queue an async read of growth stats; returns the latest known values. */
   pollStats(encoder: GPUCommandEncoder): Stats {
     if (!this.statsPending) {
-      encoder.copyBufferToBuffer(this.stats, 0, this.statsRead, 0, 16);
+      encoder.copyBufferToBuffer(this.stats, 0, this.statsRead, 0, STATS_BYTES);
     }
     return this.lastStats;
   }
@@ -426,7 +486,9 @@ export class Engine {
     this.statsRead.mapAsync(GPUMapMode.READ).then(() => {
       const u = new Uint32Array(this.statsRead.getMappedRange().slice(0));
       this.statsRead.unmap();
-      if (gen === this.generation) this.lastStats = { radius: u[0], cells: u[1] };
+      if (gen === this.generation) {
+        this.lastStats = { radius: u[0], cells: u[1], done: u[2] !== 0, doneStep: u[4], rings: [...u.slice(5, 9)] };
+      }
       this.statsPending = false;
     });
   }

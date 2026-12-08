@@ -1,7 +1,6 @@
 import './style.css';
 import { Engine, type ViewParams } from './engine';
 import {
-  paramsAt,
   randomSeed,
   recipeFromSeed,
   seedFromString,
@@ -11,8 +10,10 @@ import {
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
+// Part of a flake's definition: changing these changes every seed's shape.
 const MAX_STEPS = 120_000;
 const STALL_STEPS = 12_000;
+const GRACE_STEPS = 800;
 
 type Phase = 'growing' | 'holding' | 'fadeOut' | 'fadeIn';
 
@@ -47,18 +48,23 @@ async function main() {
   let stepsPerFrame = 64;
   let gpuBusy = false;
   let skipped = 0;
-  let lastRadius = 0;
-  let lastGrowthStep = 0;
-  let rings: number[] = [];
   let fade = 0;
   let time = 0;
 
   const start = (seed: number) => {
     recipe = recipeFromSeed(seed);
     engine.reset(recipe.stages[0].params.rho);
-    lastRadius = 0;
-    lastGrowthStep = 0;
-    rings = recipe.look.ringsAt.map(() => 0);
+    engine.setRecipe(
+      recipe,
+      recipe.look.ringsAt.map((f) => f * stopRadius),
+      {
+        limitR: stopRadius,
+        grace: GRACE_STEPS,
+        maxSteps: MAX_STEPS,
+        stall: STALL_STEPS,
+        sigma: sigmaOverride ?? undefined,
+      },
+    );
     history.replaceState(null, '', `${location.pathname}${location.search}#${seedToString(seed)}`);
   };
 
@@ -94,17 +100,7 @@ async function main() {
     if (s !== null && s !== recipe.seed) start(s);
   });
 
-  const grow = (encoder: GPUCommandEncoder, count: number) => {
-    const r = engine.latestStats.radius;
-    // Remember when the front passed each ring radius: that iso-step becomes a ridge.
-    recipe.look.ringsAt.forEach((f, i) => {
-      if (!rings[i] && r >= f * stopRadius) rings[i] = engine.step;
-    });
-    const gp = paramsAt(recipe, Math.min(1, r / stopRadius));
-    if (sigmaOverride !== null) gp.sigma = sigmaOverride;
-    engine.setParams(gp, recipe.seed, r * 1.4 + 40, stopRadius);
-    engine.simulate(encoder, count);
-  };
+
 
   const view = (): ViewParams => ({
     viewRadius: stopRadius * 1.08,
@@ -116,7 +112,7 @@ async function main() {
     time,
     seed: recipe.seed,
     look: ringOverride === null ? recipe.look : { ...recipe.look, ringW: ringOverride },
-    rings: rings.filter((s) => s > 0),
+    rings: engine.latestStats.rings.filter((s) => s > 0),
   });
 
   const saveBtn = document.querySelector<HTMLButtonElement>('#save')!;
@@ -143,22 +139,20 @@ async function main() {
   // Debug hook: fast-forward growth independent of the display refresh.
   (window as unknown as { snow: unknown }).snow = {
     engine,
-    get rings() {
-      return rings;
-    },
     exportPNG: (longSide?: number) => engine.exportPNG({ ...view(), fade: 1 }, longSide),
-    async fastForward(ms: number) {
+    async fastForward(ms: number, chunk = 300) {
       const t0 = performance.now();
-      while (performance.now() - t0 < ms && engine.latestStats.radius < stopRadius) {
+      while (performance.now() - t0 < ms && !engine.latestStats.done) {
         const enc = device.createCommandEncoder();
-        grow(enc, 300);
+        engine.simulate(enc, chunk);
         engine.pollStats(enc);
         device.queue.submit([enc.finish()]);
         engine.afterSubmit();
         await device.queue.onSubmittedWorkDone();
         await new Promise((r) => setTimeout(r, 0));
       }
-      return { step: engine.step, radius: engine.latestStats.radius };
+      await new Promise((r) => setTimeout(r, 50));
+      return engine.latestStats;
     },
   };
 
@@ -173,20 +167,11 @@ async function main() {
 
     const stats = engine.latestStats;
 
-    if (stats.radius > lastRadius) {
-      lastRadius = stats.radius;
-      lastGrowthStep = engine.step;
-    }
-
     fade = 1;
     time = (now % 10000) / 1000;
     const t = now - phaseStart;
     if (phase === 'growing') {
-      const done =
-        stats.radius >= stopRadius ||
-        engine.step >= MAX_STEPS ||
-        engine.step - lastGrowthStep > STALL_STEPS;
-      if (done) {
+      if (stats.done) {
         phase = 'holding';
         phaseStart = now;
       }
@@ -216,7 +201,7 @@ async function main() {
 
     const encoder = device.createCommandEncoder();
     if (phase === 'growing' || phase === 'fadeIn') {
-      grow(encoder, stepsPerFrame);
+      if (!stats.done) engine.simulate(encoder, stepsPerFrame);
     }
     engine.pollStats(encoder);
     engine.render(encoder, view());
@@ -227,7 +212,7 @@ async function main() {
 
     info.textContent =
       `#${seedToString(recipe.seed)} · ${recipe.regimes.join(' → ')} · ` +
-      `step ${engine.step.toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame`;
+      `step ${(stats.done ? stats.doneStep : engine.step).toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame`;
   };
   requestAnimationFrame(frame);
 }
