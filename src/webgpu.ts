@@ -192,7 +192,7 @@ export class WebGPUBackend implements Backend {
       fragment: { module: shadeModule, entryPoint: 'fs', targets: [{ format: SCENE_FORMAT }] },
       primitive: { topology: 'triangle-list' },
     });
-    this.shadeBuf = device.createBuffer({ size: 64, usage: S.UNIFORM | S.COPY_DST });
+    this.shadeBuf = device.createBuffer({ size: 80, usage: S.UNIFORM | S.COPY_DST });
 
     // Post pass: lens + film to the output format.
     this.postModule = device.createShaderModule({ code: postCode });

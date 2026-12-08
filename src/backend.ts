@@ -33,6 +33,10 @@ export interface ViewParams {
   rings: number[]; // attach steps of the growth rings formed so far
   /** Rewound view: draw the crystal as it was at this growth step (0 or absent: as it is). */
   until?: number;
+  /** Lighting mode (light.ts): 0 the seed's photograph, 1 dark field, 2 Rheinberg, 3 frosted glass. */
+  light?: number;
+  /** Rime, 0–1: frozen droplets on the ice (The Fall). */
+  rime?: number;
 }
 
 export interface Stats {
@@ -134,7 +138,7 @@ export function recipeUniforms(
 }
 export type RecipeUniforms = ReturnType<typeof recipeUniforms>;
 
-/** Shading uniforms: the View struct of shade.wgsl (4 × vec4). */
+/** Shading uniforms: the View struct of shade.wgsl (5 × vec4). */
 export function shadeUniforms(width: number, height: number, n: number, v: ViewParams): Float32Array {
   const L = v.look;
   const rings = [0, 1, 2, 3].map((i) => v.rings[i] ?? 0);
@@ -143,6 +147,7 @@ export function shadeUniforms(width: number, height: number, n: number, v: ViewP
     v.massRef, v.relief, v.hue, v.rotation,
     v.seed % 65536, L.film, L.bokeh, L.ringW,
     ...rings,
+    v.light ?? 0, v.rime ?? 0, 0, 0,
   ]);
 }
 

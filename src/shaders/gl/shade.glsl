@@ -1,7 +1,7 @@
 // WebGL2 port of shade.wgsl (see there for the photographic model). gl_FragCoord
 // is y-up here, so q needs no flip.
 
-uniform vec4 uV[4]; // the View struct of shade.wgsl
+uniform vec4 uV[5]; // the View struct of shade.wgsl
 uniform highp sampler2D uHeight;
 out vec4 outColor;
 
@@ -17,6 +17,8 @@ out vec4 outColor;
 #define V_BOKEH uV[2].z
 #define V_RING_W uV[2].w
 #define V_RINGS uV[3]
+#define V_LIGHT uV[4].x
+#define V_RIME uV[4].y
 
 vec4 texel(ivec2 c) {
   int n = int(V_N);
@@ -49,10 +51,20 @@ float ridges(float stp) {
   return h;
 }
 
+float rimeAt(vec2 p) {
+  if (V_RIME <= 0.0) return 0.0;
+  vec2 g = p / (V_VIEW_RADIUS * 0.011);
+  vec2 c = floor(g);
+  float h = fract(sin(dot(c, vec2(127.1, 311.7)) + V_SEED * 0.01) * 43758.5453);
+  vec2 j = vec2(fract(h * 13.1), fract(h * 71.7)) - 0.5;
+  float d = length(fract(g) - 0.5 - j * 0.5);
+  return step(1.0 - V_RIME * 0.85, h) * smoothstep(0.42, 0.08, d) * (0.6 + 0.8 * fract(h * 7.3));
+}
+
 float surf(vec2 p) {
   vec4 s = sampleFlake(p);
   float ridge = ridges(s.g) * V_RING_W * smoothstep(0.75, 1.0, s.a);
-  return (0.35 + s.r / V_MASS_REF + ridge) * s.a;
+  return (0.35 + s.r / V_MASS_REF + ridge + rimeAt(p) * 0.9) * s.a;
 }
 
 vec3 hueRot(vec3 c, float a) {
@@ -81,7 +93,37 @@ vec3 bokeh(vec2 q) {
   return c;
 }
 
+float hash2(vec2 c) {
+  return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+int lightMode() {
+  return int(V_LIGHT + 0.5);
+}
+
+vec3 stopColour() {
+  return hueRot(vec3(0.02, 0.08, 0.26), V_HUE * 0.5);
+}
+vec3 ringColour() {
+  return hueRot(vec3(1.0, 0.58, 0.16), V_HUE * 0.5);
+}
+
 vec3 background(vec2 q) {
+  int mode = lightMode();
+  if (mode == 1) return vec3(0.0015, 0.002, 0.004) + bokeh(q) * V_BOKEH * 0.12;
+  if (mode == 2) return stopColour() * (0.35 + 0.65 * exp(-dot(q, q) * 0.4)) + bokeh(q) * V_BOKEH * 0.25;
+  if (mode == 3) {
+    float frost = 0.6 * noise(q * 9.0) + 0.3 * noise(q * 23.0 + 5.0) + 0.1 * noise(q * 61.0 + 9.0);
+    vec2 g = q - vec2(-0.3, 0.35);
+    return vec3(0.78, 0.82, 0.87) * (0.75 + 0.45 * exp(-dot(g, g) * 0.45)) * (0.9 + 0.2 * frost);
+  }
   vec2 a = q - vec2(-0.18, 0.22);
   vec2 b = q - vec2(0.95, -0.85);
   vec2 d = q - vec2(-1.0, -0.7);
@@ -130,13 +172,32 @@ void main() {
     vec3 filmCol = 0.5 + 0.5 * cos(6.2831853 * (filmPhase + vec3(0.0, 0.33, 0.67)));
 
     vec3 iceTint = hueRot(vec3(0.55, 0.72, 0.92), V_HUE * 0.35);
-    vec3 ice = refr * (1.05 + 0.25 * thick);
-    ice += iceTint * (0.05 + 0.14 * thick);
-    ice += iceTint * emboss * 0.22;
-    ice += vec3(0.80, 0.90, 1.0) * edge * 0.30;
-    ice += vec3(0.85, 0.93, 1.0) * rim * 0.35;
-    ice += vec3(1.0) * spec * 0.7 + iceTint * fres * 0.5;
-    ice += (filmCol - 0.5) * V_FILM * (0.25 + 0.5 * thick + edge);
+    int mode = lightMode();
+    vec3 ice;
+    if (mode == 1) {
+      float scatter = edge * 1.1 + rim * 0.8 + abs(emboss) * 0.35 + fres * 0.7;
+      ice = bg + vec3(0.80, 0.88, 1.0) * (0.012 + 0.03 * thick + scatter * 0.75) + vec3(1.0) * spec * 0.5;
+      ice += (filmCol - 0.5) * V_FILM * 2.0 * scatter;
+    } else if (mode == 2) {
+      float scatter = edge + rim * 0.8 + abs(emboss) * 0.4 + fres * 0.6;
+      ice = refr * (1.0 + 0.3 * thick) + ringColour() * scatter * 0.7 + vec3(1.0) * spec * 0.4;
+    } else if (mode == 3) {
+      float shade = clamp(1.0 - 0.55 * edge - 0.35 * rim - 0.25 * max(-emboss, 0.0), 0.0, 1.0);
+      ice = refr * (0.97 - 0.05 * thick) * mix(vec3(0.42, 0.52, 0.66), vec3(1.0), shade);
+      ice += vec3(1.0) * spec * 0.45 + vec3(0.9, 0.95, 1.0) * max(emboss, 0.0) * 0.15;
+      ice += (filmCol - 0.5) * V_FILM * (0.5 + edge);
+    } else {
+      ice = refr * (1.05 + 0.25 * thick);
+      ice += iceTint * (0.05 + 0.14 * thick);
+      ice += iceTint * emboss * 0.22;
+      ice += vec3(0.80, 0.90, 1.0) * edge * 0.30;
+      ice += vec3(0.85, 0.93, 1.0) * rim * 0.35;
+      ice += vec3(1.0) * spec * 0.7 + iceTint * fres * 0.5;
+      ice += (filmCol - 0.5) * V_FILM * (0.25 + 0.5 * thick + edge);
+    }
+    float milk = V_RIME * (0.25 + 0.75 * rimeAt(p));
+    vec3 grains = mode == 3 ? vec3(0.55, 0.6, 0.68) : vec3(0.85, 0.9, 0.95);
+    ice = mix(ice, grains * (0.5 + 0.5 * thick), clamp(milk * 0.6, 0.0, 0.7));
     col = mix(bg, max(ice, vec3(0.0)), cov);
   }
   outColor = vec4(col, 1.0);

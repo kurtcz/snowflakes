@@ -1060,3 +1060,11 @@ body.map #detail {
     flex-basis: 100%;
   }
 }
+/* Frosted light: the pane is bright, so the HUD and the top lines sit on a dark scrim. */
+body.bright #hud {
+  background: linear-gradient(to top, rgba(2, 4, 10, 0.7), rgba(2, 4, 10, 0.45) 60%, transparent);
+}
+body.bright #info {
+  opacity: 0.9;
+  text-shadow: 0 0 6px rgba(2, 4, 10, 0.9), 0 0 2px rgba(2, 4, 10, 0.9);
+}

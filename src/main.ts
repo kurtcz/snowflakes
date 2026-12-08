@@ -49,6 +49,7 @@ import { initSky } from './sky';
 import { initMap } from './map';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
+import { LIGHTS, loadLight, saveLight } from './light';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -144,6 +145,9 @@ async function main() {
   let auto = !prototype && (query.get('auto') === '1' || (query.get('auto') !== '0' && !linked));
   const sigmaOverride = query.has('sigma') ? Number(query.get('sigma')) : null;
   const ringOverride = query.has('ringw') ? Number(query.get('ringw')) : null;
+  // Lighting mode (src/light.ts): a setting, not part of the flake. Rime comes from The Fall.
+  let light = loadLight(query);
+  let rime = Math.min(1, Math.max(0, Number(query.get('rime')) || 0));
   let stepsPerFrame = 64;
   // Frames submitted whose GPU work has not been confirmed finished. Fence results
   // can arrive a frame or two late (Android, emulators) even on an idle GPU, so a
@@ -506,6 +510,26 @@ async function main() {
     if (paused || phase === 'fadeOut') return;
     next();
   };
+  // Light: Photo → Dark field → Rheinberg → Frosted. Only the shading changes.
+  const lightBtn = document.querySelector<HTMLButtonElement>('#light')!;
+  const syncLight = () => {
+    lightBtn.textContent = `Light: ${LIGHTS[light].label}`;
+    lightBtn.title = `${LIGHTS[light].title} (L)`;
+    document.body.classList.toggle('bright', LIGHTS[light].key === 'frost');
+  };
+  syncLight();
+  const cycleLight = () => {
+    light = (light + 1) % LIGHTS.length;
+    saveLight(light);
+    syncLight();
+  };
+  lightBtn.onclick = (e) => {
+    e.stopPropagation();
+    cycleLight();
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'l' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) cycleLight();
+  });
   document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
   canvas.addEventListener('click', () => !prototype && next());
   backBtn.onclick = (e) => {
@@ -550,6 +574,8 @@ async function main() {
     look: ringOverride === null ? recipe.look : { ...recipe.look, ringW: ringOverride },
     rings: engine.latestStats.rings.filter((s) => s > 0 && (until === 0 || s <= until)),
     until,
+    light,
+    rime,
   });
 
   const saveBtn = document.querySelector<HTMLButtonElement>('#save')!;
