@@ -216,6 +216,17 @@ air and you land as an invisible speck. Each sky is a seed (`?fall=<hex>`, New
 sky for another), and every landing goes into a gallery in the panel (kept in
 this browser) that regrows it on a click.
 
+`?globe`: a prototype of the Snow globe (idea 7 below, `src/globe.ts`). A glass
+globe full of 48 real grown flakes, each from its own seed's weather path, grown
+one after another at 256² in dark field (in about 40 s on WebGPU) and dropped
+into the water as they finish. The scene is drawn in 3D on a 2D canvas: each
+flake is a disc that tumbles, flutters and settles on the snow, blurred by depth
+and catching the light. Drag the globe (or press Space or Shake) to stir the
+water; Auto shake does it again once the snow has settled; on a phone, tilting
+moves the snow and shaking stirs it (Tilt asks for the permission on iOS).
+Click a flake for its card and a link that regrows it in the demo. Each globe is
+a seed (`?globe=<hex>`, New snow for another).
+
 
 URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake, `?auto=1` cycle even from a link,
 `?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height,
@@ -288,6 +299,7 @@ Platform notes:
 - `src/sound.ts` — the flake plays itself: notes from the weather at each radius, ring chimes
 - `src/map.ts` — the Morphology-map prototype (`?map`): the grid, zoom, its axes and poster
 - `src/fall.ts` — The Fall prototype (`?fall`): the sky from a seed, the flight, the landing's path, the gallery
+- `src/globe.ts` — the Snow-globe prototype (`?globe`): the flakes as sprites, the water and its physics, the 3D drawing
 - `src/light.ts` — the lighting modes and their setting
 - `src/nav.ts` — the switcher between the demo and the prototypes
 - `src/main.ts` — loop and UI
@@ -301,8 +313,8 @@ Platform notes:
 Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
 and branch, without the time-lapse export), and so are the first half of C (the
 journal and specimen cards), the second half of 3 (the flake plays itself) and
-8 (Light). Ideas A, 4, 9 and B
-have prototypes (`?puzzle`, parked, `?sky`, `?map` and `?fall`); the rest are not built. The thread through them: a flake records the weather it fell
+8 (Light). Ideas A, 4, 7, 9 and B
+have prototypes (`?puzzle`, parked, `?sky`, `?globe`, `?map` and `?fall`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
 ### Toys
@@ -340,7 +352,8 @@ through, so hand that weather to the player instead of a random walk.
    becomes "rewind to here and try different weather": the flake branches
    like a save point. Snapshots also make a growth time-lapse video export
    cheap.
-7. **Snow globe.** Many small lattices (e.g. 96–128 cells) grown in a single
+7. **Snow globe.** *(Prototyped as `?globe`: 48 flakes grown one after another
+   at 256² on the one lattice, not batched, drawn as sprites in a 3D scene.)* Many small lattices (e.g. 96–128 cells) grown in a single
    dispatch, so every flake falling in a scene is really simulated, not a
    copied sprite, each from its own short weather path. Tilt the phone to
    shake it. Cost grows with the cube of the lattice size, so small lattices
@@ -418,7 +431,7 @@ its two halves differ a lot in cost.
 | 10 | **Near twins** (10) | S after the map | A striking one-off demonstration, but little to come back for. |
 | 11 | **Bentley's camera** (D) | M | Reuses the render and the focus plane, but whether it is fun is unproven. Worth a quick prototype before committing. |
 | 12 | **Warm, paint and refreeze** (2) | S / M | Global warming and refreezing is cheap and pleasant. Local painting breaks the six-fold symmetry, which works against the app's realism. |
-| 13 | **Snow globe** (7) | M–L | Lovely ambience, but on top of the batched lattices it needs a 3D scene. |
+| 13 | **Snow globe** (7) | M–L | Lovely ambience, but on top of the batched lattices it needs a 3D scene. Prototyped (`?globe`) without the batching: the flakes are grown in turn at 256² before they fall, and the scene is a projected 2D canvas. |
 | 14 | **Lighting modes** (8) *(built)* | S | Easy, but the seed already varies the light. A setting more than an idea. |
 | 15 | **Field guide** (C, second half) | L | Needs a reliable classifier of crystal types, and the 2D model covers only the plate types. |
 | 16 | **The Fall** (B) | L | The biggest payoff and the riskiest: a 3D world, flight, volumetric cloud. A separate game, best started once 1, 6 and the batched lattices exist, since it is built from them. Prototyped (`?fall`) as a flat 2D flight that records a steered path, to test whether the loop is fun before building the 3D world. |

@@ -48,6 +48,7 @@ import { initPuzzle, todaysPuzzle } from './puzzle';
 import { initSky } from './sky';
 import { initMap } from './map';
 import { initFall } from './fall';
+import { initGlobe } from './globe';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
 import { LIGHTS, loadLight, saveLight } from './light';
@@ -89,8 +90,10 @@ async function main() {
   const mapMode = !puzzleMode && !skyMode && query.has('map');
   // ?fall (or ?fall=<sky>): The Fall, flying a flake down through a cloud column (src/fall.ts).
   const fallMode = !puzzleMode && !skyMode && !mapMode && query.has('fall');
-  const prototype = puzzleMode || skyMode || mapMode || fallMode; // the forecast, the puzzle, the map or the flight picks the flakes, not the player
-  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : 'demo');
+  // ?globe (or ?globe=<hex>): the snow globe, a glass globe full of grown flakes (src/globe.ts).
+  const globeMode = !puzzleMode && !skyMode && !mapMode && !fallMode && query.has('globe');
+  const prototype = puzzleMode || skyMode || mapMode || fallMode || globeMode; // the forecast, the puzzle, the map, the flight or the globe picks the flakes, not the player
+  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : globeMode ? 'globe' : 'demo');
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
   // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>",
@@ -251,7 +254,7 @@ async function main() {
       hud.setRecipe(recipe);
     }
     sound.reset(seed);
-    if (puzzleMode || mapMode) return; // the hash would give the answer away; the map keeps its view there
+    if (puzzleMode || mapMode || globeMode) return; // the hash would give the answer away; the map and the globe keep their view there
     const url = `${location.pathname}${location.search}#${flakeId()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
@@ -612,7 +615,7 @@ async function main() {
     }
   };
   window.addEventListener('keydown', (e) => {
-    if (mapMode && !document.body.classList.contains('map-open')) return; // the map has its own Save poster
+    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // the map and the globe save their own pictures
     if (e.key === 's' && !(e.target instanceof HTMLInputElement)) saveBtn.click();
   });
 
@@ -795,7 +798,7 @@ async function main() {
   };
   window.addEventListener('keydown', (e) => {
     if (puzzleMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
-    if (mapMode && !document.body.classList.contains('map-open')) return; // nothing to pin on the map itself
+    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // nothing to pin on the map or the globe itself
     if (e.key === 'p') pin();
     else if (e.key === 'j') journal.toggle();
     else if (e.key === 'Escape' && journal.open) journal.close();
@@ -937,6 +940,36 @@ async function main() {
         },
       };
     initMap(mapHost, query);
+  } else if (globeMode) {
+    initGlobe(
+      {
+        backend: engine.name,
+        async grow(seed, n, px) {
+          paused = true;
+          start(seed, false, n);
+          while (!engine.latestStats.done) await engine.frame(1024, { ...view(), fade: 0 });
+          // Dark field, sharp: bright ice on black becomes the flake on clear water.
+          const look = { ...recipe.look, dof: 0, bokeh: 0 };
+          const aspect = canvas.width / Math.max(1, canvas.height);
+          const long = Math.ceil(px * Math.max(aspect, 1 / aspect));
+          const bmp = await createImageBitmap(await engine.exportPNG({ ...fullView(), look, light: 1, rime: 0 }, long));
+          const s = Math.min(bmp.width, bmp.height);
+          const sq = await createImageBitmap(bmp, (bmp.width - s) >> 1, (bmp.height - s) >> 1, s, s, {
+            resizeWidth: px,
+            resizeHeight: px,
+            resizeQuality: 'high',
+          });
+          bmp.close();
+          return sq;
+        },
+        link: (seed, n) => `${location.pathname}#${seedToString(seed)}/${n}`,
+        async save(blob, name) {
+          const done = await savePNG(blob, name);
+          if (done) toast(done);
+        },
+      },
+      query,
+    );
   } else if (fallMode) {
     initFall(
       {

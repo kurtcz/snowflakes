@@ -1258,3 +1258,107 @@ body.falling #fallpanel .f-sky button {
     left: 50vw;
   }
 }
+
+/* Snow globe (?globe, src/globe.ts): the globe covers the page; the flake canvas grows its flakes unseen. */
+#globe {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #02040a;
+  z-index: 1;
+}
+#globe-canvas {
+  display: block;
+  width: 100%;
+  flex: 1;
+  cursor: grab;
+  touch-action: none;
+}
+#globe-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  color: #cfe0f0;
+  font-size: 12px;
+}
+#globe-bar .g-status {
+  flex: 1;
+  min-width: 0;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#globe-bar button {
+  white-space: nowrap;
+}
+#globe-bar button[aria-pressed='false'] {
+  opacity: 0.6;
+}
+#globe-card {
+  position: fixed;
+  top: max(52px, calc(env(safe-area-inset-top) + 42px));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(6, 12, 22, 0.78);
+  border: 1px solid rgba(160, 190, 220, 0.18);
+  backdrop-filter: blur(8px);
+  color: #cfe0f0;
+  font-size: 12px;
+  z-index: 2;
+}
+#globe-card[hidden] {
+  display: none;
+}
+#globe-card canvas {
+  width: 120px;
+  height: 120px;
+  border-radius: 8px;
+  flex: none;
+}
+#globe-card .g-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+#globe-card .g-title {
+  font-weight: 600;
+}
+#globe-card .g-weather {
+  opacity: 0.75;
+}
+#globe-card a {
+  color: #9fd0ff;
+}
+#globe-card button {
+  flex: none;
+  padding: 0 8px;
+  line-height: 22px;
+}
+body.globe #hud {
+  visibility: hidden;
+}
+@media (max-width: 760px) {
+  #globe-bar {
+    flex-wrap: wrap;
+  }
+  #globe-bar .g-status {
+    flex-basis: 100%;
+  }
+  #globe-card {
+    left: max(12px, env(safe-area-inset-left));
+  }
+  #globe-card canvas {
+    width: 88px;
+    height: 88px;
+  }
+}

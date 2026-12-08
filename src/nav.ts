@@ -1,7 +1,7 @@
 // A switcher between the demo and the prototypes built on it, so each one stays
 // a click away. Prototypes are kept for coming back to, not as finished modes.
 
-export type Mode = 'demo' | 'puzzle' | 'sky' | 'map' | 'fall';
+export type Mode = 'demo' | 'puzzle' | 'sky' | 'map' | 'fall' | 'globe';
 
 interface Entry {
   mode: Mode;
@@ -40,6 +40,13 @@ const ENTRIES: Entry[] = [
     short: 'Fall',
     title: 'Prototype (idea B): fall 3 km through the cloud as the flake. What you fly through is what you become',
     query: 'fall',
+  },
+  {
+    mode: 'globe',
+    label: 'Snow globe',
+    short: 'Globe',
+    title: 'Prototype (idea 7): a glass globe full of real grown flakes. Drag it (or tilt the phone) to shake the snow',
+    query: 'globe',
   },
 ];
 
