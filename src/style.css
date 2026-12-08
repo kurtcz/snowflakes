@@ -92,6 +92,19 @@ button[aria-pressed='true'] {
 #nakaya .anchor {
   fill: rgba(160, 190, 220, 0.35);
 }
+/* Water saturation: a faint reference arc, not a limit. */
+#nakaya .saturation {
+  fill: none;
+  stroke: rgba(140, 200, 255, 0.4);
+  stroke-width: 0.7;
+  stroke-dasharray: 0.5 1.5;
+  stroke-linecap: round;
+}
+#nakaya .saturation-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 4;
+}
 #nakaya .trail,
 #nakaya .done {
   fill: none;

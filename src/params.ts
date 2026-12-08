@@ -70,6 +70,25 @@ export const ANCHORS: Record<string, WeatherPoint & { label: string }> = {
 };
 export const T_RANGE = [-22, -2] as const;
 
+/**
+ * Excess vapour (g/m³ beyond ice saturation) at the top of the diagram, s = 1.
+ * Picked so the water-saturation arc peaks a little above the middle and the
+ * dendrite anchors sit just above it, as in Libbrecht's morphology diagram.
+ */
+export const S_FULL = 0.35;
+
+/**
+ * The water-saturation arc: s where air is saturated with respect to liquid
+ * water, which is where clouds sit. Vapour pressures over water and ice after
+ * Buck (1996); the gap between them, as vapour density, peaks near −12 °C.
+ */
+export function waterSaturation(t: number): number {
+  const ew = 6.1121 * Math.exp((18.678 - t / 234.5) * (t / (257.14 + t))); // hPa
+  const ei = 6.1115 * Math.exp((23.036 - t / 333.7) * (t / (279.82 + t))); // hPa
+  const excess = ((ew - ei) * 100) / (461.5 * (t + 273.15)) * 1000; // g/m³
+  return excess / S_FULL;
+}
+
 // Picks a regime near a weather point; nearer anchors are much more likely.
 function regimeAt(rand: () => number, w: WeatherPoint): string {
   const names = Object.keys(ANCHORS);

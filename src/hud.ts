@@ -2,7 +2,7 @@
 // that follows the crystal's growth from one stage's conditions to the next.
 // In Steer mode it grows into a pad: dragging sets the weather the flake grows in.
 
-import { ANCHORS, T_RANGE, type FlakeRecipe, type WeatherPoint } from './params';
+import { ANCHORS, S_FULL, T_RANGE, waterSaturation, type FlakeRecipe, type WeatherPoint } from './params';
 import { BUCKETS, S_RANGE, dequantize, nearestRegime, padPath, type Code } from './steer';
 
 const W = 150;
@@ -63,10 +63,21 @@ export class WeatherHud {
     }
     const mid = (PAD.t + H - PAD.b) / 2;
     const axis = el('text', { x: 0, y: 0, class: 'axis', transform: `translate(${PAD.l - 4} ${mid}) rotate(-90)` });
-    axis.textContent = 'humidity →';
+    axis.textContent = 'humidity % →';
     axis.appendChild(el('title', {})).textContent =
-      'Water vapour in the air, from dry (0 %) to the top of Nakaya’s diagram (100 %)';
+      `Water vapour in the air beyond ice saturation, from none (0 %) to the top of the diagram (100 %, about ${S_FULL} g/m³)`;
     this.svg.appendChild(axis);
+    // Water saturation: where clouds sit. Above it the air holds more vapour
+    // than liquid water would allow, which happens in the lab, rarely in a sky.
+    const arc: string[] = [];
+    for (let i = 0; i <= 40; i++) {
+      const t = T_RANGE[0] + (i / 40) * (T_RANGE[1] - T_RANGE[0]);
+      arc.push(xy({ t, s: waterSaturation(t) }));
+    }
+    this.svg.appendChild(el('polyline', { points: arc.join(' '), class: 'saturation' }));
+    const hit = this.svg.appendChild(el('polyline', { points: arc.join(' '), class: 'saturation-hit' }));
+    hit.appendChild(el('title', {})).textContent =
+      'Water saturation: clouds sit near this line. Above it, only in the lab.';
     for (const a of Object.values(ANCHORS)) {
       const c = el('circle', { cx: x(a.t), cy: y(a.s), r: 1.6, class: 'anchor' });
       c.appendChild(el('title', {})).textContent = a.label;
