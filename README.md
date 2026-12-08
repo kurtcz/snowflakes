@@ -123,6 +123,105 @@ Platform notes:
 - `src-tauri/` — the native shell (Rust entry point, config, capabilities, icons,
   generated Xcode and Gradle projects in `gen/`)
 
+## Ideas: from demo to toy or game
+
+Not built yet. The thread through them: a flake records the weather it fell
+through, so hand that weather to the player instead of a random walk.
+
+### Toys
+
+1. **Steer the fall.** The Nakaya diagram becomes a joystick: drag across
+   temperature × humidity while the flake grows (~12 s, so it feels live) and
+   the crystal records every move. On phones, tilt sets temperature and
+   blowing into the microphone adds humidity: you breathe a flake into being.
+   Record the steering against crystal radius, not time; the model already
+   decides everything from the radius, so the URL hash can carry the path and
+   the flake still regrows exactly.
+2. **Warm, paint and refreeze.** Hold a finger on the flake to warm it: tips
+   round off and sublimate (the model's melting term). Let go and it refreezes,
+   leaving a growth ring. Going further, make the conditions local: a texture
+   of per-cell parameters the finger paints into, warm here, humid there, so
+   one arm grows differently from the others while you watch. Real flakes stay
+   six-fold because the air is uniform at their scale, so this is a toy mode
+   that breaks the realism on purpose. Slow and tactile.
+3. **Sound into flakes.** Audio drives the weather path (bass → temperature,
+   loudness → supersaturation): "what does this song look like as a
+   snowflake?" Or the reverse: the flake plays itself as it grows. Cells
+   freezing on the growth front trigger soft music-box or glass-harp notes
+   from a pentatonic scale, pitched by distance from the centre, with a deeper
+   chime at each growth ring. Every flake becomes a short ambient piece.
+4. **Today's flake over your city.** Take the real vertical temperature and
+   humidity profile for the user's location from a forecast API's
+   pressure-level data. That is the path a flake would fall through today:
+   grow the flake falling outside the window right now. Real science, new
+   every day.
+5. **Names as seeds.** Type a name, get its flake: Nakaya's "letters sent from
+   heaven". Cheap, giftable. Pair with export to laser-cut SVG or printable STL
+   (the height map exists) for real ornaments.
+6. **Rewind and branch.** Keep a snapshot of the lattice every ~50 steps, so a
+   slider scrubs back and forth through the growth. With steering (1) this
+   becomes "rewind to here and try different weather": the flake branches
+   like a save point. Snapshots also make a growth time-lapse video export
+   cheap.
+7. **Snow globe.** Many small lattices (e.g. 96–128 cells) grown in a single
+   dispatch, so every flake falling in a scene is really simulated, not a
+   copied sprite, each from its own short weather path. Tilt the phone to
+   shake it. Cost grows with the cube of the lattice size, so small lattices
+   are cheap enough for dozens at once.
+8. **Lighting modes.** Let the user pick the light instead of the seed:
+   dark-field (bright ice on black, the classic microscope look), coloured
+   backlight, frosted glass. Crossed polarisers would show little, because
+   plates seen face-on look along the ice's optic axis.
+9. **Morphology map.** The Nakaya diagram drawn with real flakes: a grid of
+   small lattices, temperature across, supersaturation up, each cell growing
+   the flake those conditions make (same batched dispatch as the snow globe).
+   Zoom into a region to regrow it at finer steps and find where dendrites
+   turn into plates. Tap a cell to grow it full size.
+10. **Near twins.** Two flakes side by side whose weather differs by a hair,
+    growing in step: the same start, then a visible divergence. "No two alike"
+    shown rather than told.
+
+### Games
+
+- **A. Reverse the weather (daily puzzle).** Everyone gets the same target
+  flake, grown from a hidden weather path, and steers their own flake to match
+  it; a GPU similarity score (radial profile and silhouette overlap) rates the
+  match. Instead of freehand steering, the player sets a short weather
+  timeline, e.g. three waypoints on the diagram, which keeps the puzzle
+  readable and the answers comparable. Scored like golf: each target has a
+  par number of waypoints, and matching it with fewer is under par.
+  Deterministic growth makes it fair and
+  shareable, Wordle-style, and players learn the Nakaya diagram without
+  noticing. Best depth for the effort.
+- **B. The Fall (immersive).** You are the flake, falling 3 km through a cloud
+  column in first person, drifting between layers of air (cold and humid, warm
+  and dry) shown as volumetric haze; what you fly through is what you become.
+  Hazards: supercooled droplets rime you and blur detail, dry pockets
+  sublimate tips, warm updrafts melt them, other flakes collide into
+  aggregates. A tumble/stabilise toggle trades control for speed: tumbling
+  falls faster and grows less. On landing, the flake
+  gets the full macro-photography render. Each sky is a seed (roguelite runs),
+  with a gallery of every landing.
+- **C. Field guide (collecting).** Snow crystals have a classification of
+  about 80 types (stellar dendrites, sectored plates, fernlike, …); find the
+  conditions for each to fill a field guide. Alongside it, a journal: pin
+  favourite flakes with a name, date and the weather they grew in (seed and
+  path, so each entry regrows exactly). Each entry can be exported as a
+  specimen card: the photograph, its type, the weather path on the diagram
+  and the seed, as one image to share. Whoever opens the link regrows the
+  flake and can remix it, changing its weather to make their own. Caveat: the 2D model only grows
+  plates; columns, needles and capped columns need the 3D Gravner–Griffeath
+  model, far heavier on the GPU.
+- **D. Bentley's camera.** A flake lands; you have seconds to pan, zoom and
+  pull focus on the tilted focal plane before it sublimates. Scored on
+  sharpness and framing. Short, tense, and reuses the existing render.
+
+### Suggested order
+
+Steering (1) first, then the daily puzzle (A), then The Fall (B). Steering is a
+small change to what exists, it stays deterministic because it is keyed by
+radius, and both games are built on it.
+
 ## Working titles
 
 Ranked by preference. ♥ marks the owner's favourites; ✦ marks suggestions added to the original list.
