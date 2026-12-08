@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android",
+  "description": "Android: Save and Share go through a PNG written to the app cache",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["fs:allow-appcache-write-recursive"]
+}

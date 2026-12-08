@@ -1,0 +1,80 @@
+package com.snowflakes.generator
+
+import android.content.ContentValues
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
+import androidx.core.content.FileProvider
+import java.io.File
+
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    webView.addJavascriptInterface(Bridge(), "SnowflakesAndroid")
+  }
+
+  /**
+   * Android's WebView has no Web Share API and ignores download links, so the page
+   * writes its PNG to the app cache (cacheDir/exports) and hands us the file name.
+   */
+  inner class Bridge {
+    private fun exported(name: String): File {
+      val dir = File(cacheDir, "exports")
+      val file = File(dir, name)
+      require(file.canonicalFile.parentFile == dir.canonicalFile && file.isFile) { "No such export: $name" }
+      return file
+    }
+
+    /** Copies the export into Pictures/Snowflakes. Returns "" or an error message. */
+    @JavascriptInterface
+    fun save(name: String): String = try {
+      val file = exported(name)
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IllegalStateException("Saving needs Android 10 or newer")
+      val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, name)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Snowflakes")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+      }
+      val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        ?: throw IllegalStateException("Could not create the picture")
+      contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+      contentResolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+      file.delete()
+      ""
+    } catch (e: Exception) {
+      e.message ?: e.toString()
+    }
+
+    /** Opens the system share sheet with the export (if any) and the text. */
+    @JavascriptInterface
+    fun share(name: String, title: String, text: String): String = try {
+      val intent = Intent(Intent.ACTION_SEND).apply {
+        putExtra(Intent.EXTRA_TITLE, title)
+        putExtra(Intent.EXTRA_TEXT, text)
+        if (name.isEmpty()) {
+          type = "text/plain"
+        } else {
+          val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", exported(name))
+          type = "image/png"
+          putExtra(Intent.EXTRA_STREAM, uri)
+          clipData = android.content.ClipData.newRawUri(null, uri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+      }
+      runOnUiThread { startActivity(Intent.createChooser(intent, title)) }
+      ""
+    } catch (e: Exception) {
+      e.message ?: e.toString()
+    }
+  }
+}
