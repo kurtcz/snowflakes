@@ -23,6 +23,7 @@ import {
   type GrowthLimits,
   type RecipeUniforms,
   type SteerState,
+  type Snapshot,
   type Stats,
   type ViewParams,
 } from './backend';
@@ -63,6 +64,12 @@ export function createWebGL2(canvas: HTMLCanvasElement, n: number): WebGL2Backen
   });
   if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
   return new WebGL2Backend(gl, n);
+}
+
+interface GLSnapshot extends Snapshot {
+  state: Target;
+  ctrl: Target;
+  n: number;
 }
 
 export class WebGL2Backend implements Backend {
@@ -358,6 +365,7 @@ export class WebGL2Backend implements Backend {
     gl.uniform1i(this.heightProg.u.get('uState')!, 0);
     gl.uniform1i(this.heightProg.u.get('uN')!, n);
     gl.uniform1f(this.heightProg.u.get('uRho')!, this.rho);
+    gl.uniform1f(this.heightProg.u.get('uUntil')!, v.until ?? 0);
     this.draw(this.heightProg, this.height, n, n);
 
     this.bindTex(0, this.height.tex);
@@ -385,6 +393,79 @@ export class WebGL2Backend implements Backend {
     }
     this.renderTo(v, this.screenScene, null, width, height);
     await this.finish();
+  }
+
+  /** Read the current state (attach, b, c, d per cell), as WebGPU's readState. */
+  async readState(): Promise<Float32Array> {
+    const { gl, n } = this;
+    await this.finish();
+    const out = new Float32Array(n * n * 4);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.state[0].fb);
+    gl.readPixels(0, 0, n, n, gl.RGBA, gl.FLOAT, out);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    return out;
+  }
+
+  /** Copy one target into another of the same size and format. */
+  private blit(from: Target, to: Target) {
+    const { gl } = this;
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from.fb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.fb);
+    const { width: w, height: h } = from;
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  }
+
+  async snapshot(): Promise<Snapshot> {
+    const { gl, n } = this;
+    const state = this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
+    const ctrl = this.target(2, 2, gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, gl.NEAREST);
+    const step = this.step;
+    this.blit(this.state[0], state);
+    this.blit(this.ctrl[this.ctrlCur], ctrl);
+    // Read the copy's counters back without stalling the pipeline.
+    const pbo = gl.createBuffer()!;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, 64, gl.STREAM_READ);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ctrl.fb);
+    gl.readPixels(0, 0, 2, 2, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    await this.finish();
+    const u = new Uint32Array(16);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, u);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.deleteBuffer(pbo);
+    const done = u[2] === 1;
+    const snap: GLSnapshot = {
+      step,
+      stats: { radius: u[0], done, doneStep: u[4], grown: done ? u[4] : step - u[15], rings: [...u.slice(5, 9)] },
+      bytes: n * n * 16,
+      state,
+      ctrl,
+      n,
+    };
+    return snap;
+  }
+
+  restore(s: Snapshot): void {
+    const snap = s as GLSnapshot;
+    if (snap.n !== this.n) throw new Error('snapshot from another lattice size');
+    this.blit(snap.state, this.state[0]);
+    this.blit(snap.ctrl, this.ctrl[this.ctrlCur]);
+    this.step = snap.step;
+    this.lastStats = snap.stats;
+    this.known = { radius: snap.stats.radius, step: snap.step };
+    this.generation++; // a stats read in flight is from the abandoned future
+  }
+
+  drop(s: Snapshot): void {
+    const snap = s as GLSnapshot;
+    this.freeTarget(snap.state);
+    this.freeTarget(snap.ctrl);
   }
 
   /** Resolves once the GPU has executed everything submitted so far. */

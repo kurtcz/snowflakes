@@ -8,7 +8,7 @@ struct HeightParams {
   n: u32,
   step: u32,
   rho: f32,
-  _pad: f32,
+  until: f32, // > 0: show the crystal as it was at this growth step (later cells hidden)
 };
 
 @group(0) @binding(0) var<uniform> H: HeightParams;
@@ -25,8 +25,14 @@ fn cell(p: vec2i) -> vec4f {
   return state[u32(q.y) * H.n + u32(q.x)];
 }
 
+// A cell is crystal if it attached, and (when rewound) attached by H.until.
+// Crystal cells never change after attaching, so this is the exact earlier crystal.
+fn isCrystal(s: vec4f) -> bool {
+  return s.x > 0.0 && (H.until <= 0.0 || s.x <= H.until);
+}
+
 fn mass(s: vec4f) -> f32 {
-  return select(0.0, s.y, s.x > 0.0);
+  return select(0.0, s.y, isCrystal(s));
 }
 
 @compute @workgroup_size(16, 16)
@@ -36,20 +42,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let s = cell(p);
 
   var m = mass(s) * 2.0;
-  var cov = select(0.0, 1.0, s.x > 0.0) * 2.0;
+  let own = isCrystal(s);
+  var cov = select(0.0, 1.0, own) * 2.0;
   var stepSum = 0.0;
   for (var i = 0; i < 6; i++) {
     let t = cell(p + NB[i]);
     m += mass(t);
-    cov += select(0.0, 1.0, t.x > 0.0);
-    stepSum += select(0.0, t.x, t.x > 0.0);
+    let c = isCrystal(t);
+    cov += select(0.0, 1.0, c);
+    stepSum += select(0.0, t.x, c);
   }
   m /= 8.0;
   cov /= 8.0;
 
   // Outside the crystal, borrow the neighbours' step so interpolation across the
   // edge does not sweep through every ring value.
-  let nbCount = round(cov * 8.0) - select(0.0, 2.0, s.x > 0.0);
-  let age = select(stepSum / max(nbCount, 1.0), s.x, s.x > 0.0);
+  let nbCount = round(cov * 8.0) - select(0.0, 2.0, own);
+  let age = select(stepSum / max(nbCount, 1.0), s.x, own);
   textureStore(out, p, vec4f(m, age, s.w / max(H.rho, 1e-4), cov));
 }

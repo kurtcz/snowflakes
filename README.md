@@ -46,14 +46,30 @@ share sheet (with a PNG where supported), otherwise copies the link ·
 (1024); regrows the current flake at the new size.
 
 W / **Steer**: you set the weather instead of the seed. The diagram grows into a
-pad; drag on it while the flake grows and the crystal records every move.
-Growth is paced to about 10 s, and waits for you rather than guessing ahead.
-Once the flake is finished, press the pad to grow the next one. The path is
+pad; drag on it while the flake grows and the crystal records every move. Growth
+is paced to about 10 s, and waits for you rather than guessing ahead. Once the
+flake is finished, New (Space) grows the next one from the handle. The path is
 recorded against the crystal's radius (48 points), not time, and goes into the
 link: `#<seed>~<path>` (the seed still picks the light and lens). The GPU holds
 growth at the first point you have not set yet, so a live, steered flake and its
 regrowth from the link are identical. Steered flakes grow without noise, so the
 pauses cannot change them.
+
+The bar under the weather line is the growth so far: it fills as the flake grows
+(a percentage of the final radius), and once growth stops its knob appears, to
+drag back and **rewind**. The crystal is shown as it was; drag to the right end
+(or Esc) to return. With Auto on the bar is hidden, since the next flake
+follows. Steer switches Auto off (a steered flake waits for you) and back on
+when Steer ends; turning Auto on leaves Steer. Rewinding needs no copies: every
+cell keeps the step it attached at, so the renderer hides later ones, and the
+lattice is read once on grabbing the bar to map radius to step. On a steered
+flake, B / **Branch at …%** (in the readout's place) or a press on the pad grows
+on from the rewound point in new weather: move the pad and the crystal takes the
+new path from there. The branch is a new link; browser Back returns to the old
+one. Branching restores the GPU state from snapshots, kept for steered flakes
+every few path points (up to 16, 128 MB at most) and the rest regrown from the
+nearest one. A random flake can be rewound but not branched, since its noise
+isn't recorded.
 
 Work grows roughly with the cube of the lattice size, so **Auto** measures the
 GPU first: a short benchmark (a few hundred ms, cached in `localStorage`) gives
@@ -180,7 +196,8 @@ Platform notes:
 
 ## Ideas: from demo to toy or game
 
-Idea 1 is built (Steer mode, without tilt and microphone yet). Ideas A and 4
+Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
+and branch, without the time-lapse export). Ideas A and 4
 have prototypes (`?puzzle`, parked, and `?sky`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
@@ -214,7 +231,7 @@ through, so hand that weather to the player instead of a random walk.
 5. **Names as seeds.** Type a name, get its flake: Nakaya's "letters sent from
    heaven". Cheap, giftable. Pair with export to laser-cut SVG or printable STL
    (the height map exists) for real ornaments.
-6. **Rewind and branch.** Keep a snapshot of the lattice every ~50 steps, so a
+6. **Rewind and branch.** *(Built: the growth bar and Branch, for steered flakes.)* Keep a snapshot of the lattice every ~50 steps, so a
    slider scrubs back and forth through the growth. With steering (1) this
    becomes "rewind to here and try different weather": the flake branches
    like a save point. Snapshots also make a growth time-lapse video export

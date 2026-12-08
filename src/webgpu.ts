@@ -14,6 +14,7 @@ import {
   recipeUniforms,
   shadeUniforms,
   type Backend,
+  type Snapshot,
   STEER_MAX,
   type GrowthLimits,
   type RecipeUniforms,
@@ -33,6 +34,12 @@ interface Target {
   width: number;
   height: number;
   format: GPUTextureFormat;
+}
+
+interface GPUSnapshot extends Snapshot {
+  stateBuf: GPUBuffer;
+  statsBuf: GPUBuffer;
+  n: number;
 }
 
 interface SceneTarget {
@@ -419,7 +426,7 @@ export class WebGPUBackend implements Backend {
     const { width, height } = target;
     const hp = new ArrayBuffer(16);
     new Uint32Array(hp, 0, 2).set([this.n, this.step]);
-    new Float32Array(hp, 8, 1).set([this.rho]);
+    new Float32Array(hp, 8, 2).set([this.rho, v.until ?? 0]);
     this.device.queue.writeBuffer(this.heightParams, 0, hp);
 
     this.device.queue.writeBuffer(this.shadeBuf, 0, shadeUniforms(width, height, this.n, v));
@@ -488,7 +495,54 @@ export class WebGPUBackend implements Backend {
     return pixelsToPNG(pixels, width, height);
   }
 
-  /** Debug: read the current state buffer (attach, b, c, d per cell). */
+  async snapshot(): Promise<Snapshot> {
+    const { device, n } = this;
+    const bytes = n * n * 16;
+    const S = GPUBufferUsage;
+    const state = device.createBuffer({ size: bytes, usage: S.COPY_SRC | S.COPY_DST });
+    const stats = device.createBuffer({ size: STATS_BYTES, usage: S.COPY_SRC | S.COPY_DST });
+    const read = device.createBuffer({ size: STATS_BYTES, usage: S.MAP_READ | S.COPY_DST });
+    const step = this.step;
+    // Queue order puts this after every frame submitted so far: the state at `step`.
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.state[0], 0, state, 0, bytes);
+    enc.copyBufferToBuffer(this.stats, 0, stats, 0, STATS_BYTES);
+    enc.copyBufferToBuffer(this.stats, 0, read, 0, STATS_BYTES);
+    device.queue.submit([enc.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const u = new Uint32Array(read.getMappedRange().slice(0));
+    read.destroy();
+    const done = u[2] !== 0;
+    const snap: GPUSnapshot = {
+      step,
+      stats: { radius: u[0], done, doneStep: u[4], grown: done ? u[4] : step - u[10], rings: [...u.slice(5, 9)] },
+      bytes,
+      stateBuf: state,
+      statsBuf: stats,
+      n,
+    };
+    return snap;
+  }
+
+  restore(s: Snapshot): void {
+    const snap = s as GPUSnapshot;
+    if (snap.n !== this.n) throw new Error('snapshot from another lattice size');
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(snap.stateBuf, 0, this.state[0], 0, snap.bytes);
+    enc.copyBufferToBuffer(snap.statsBuf, 0, this.stats, 0, STATS_BYTES);
+    this.device.queue.submit([enc.finish()]);
+    this.step = snap.step;
+    this.lastStats = snap.stats;
+    this.generation++; // a stats read in flight is from the abandoned future
+  }
+
+  drop(s: Snapshot): void {
+    const snap = s as GPUSnapshot;
+    snap.stateBuf.destroy();
+    snap.statsBuf.destroy();
+  }
+
+  /** Read the current state buffer (attach, b, c, d per cell). */
   async readState(): Promise<Float32Array> {
     const size = this.n * this.n * 16;
     const tmp = this.device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });

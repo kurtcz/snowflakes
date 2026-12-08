@@ -154,6 +154,97 @@ button[aria-pressed='true'] {
     padding: 6px 10px;
   }
 }
+/* Rewind: the growth bar fills as the flake grows; drag it back to rewind. */
+/* One row of fixed height, so the Branch button taking the readout's place
+   doesn't move what sits above it. */
+#rewind {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 28px;
+  width: min(340px, calc(100vw - 28px));
+  pointer-events: auto;
+}
+#timeline {
+  --fill: 0%;
+  flex: none;
+  width: min(200px, calc(100vw - 28px));
+  height: 16px;
+  margin: 0;
+  background: none;
+  appearance: none;
+  -webkit-appearance: none;
+  opacity: 0.55;
+  cursor: ew-resize;
+}
+/* Drawn in full (Safari styles the thumb only so): a thin track filled to the
+   grown or rewound radius, and a round knob. */
+#timeline::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #cfe0f0 var(--fill), rgba(160, 190, 220, 0.25) var(--fill));
+}
+#timeline::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #cfe0f0 var(--fill), rgba(160, 190, 220, 0.25) var(--fill));
+}
+#timeline::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: none;
+  border-radius: 50%;
+  background: #cfe0f0;
+}
+#timeline::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  background: #cfe0f0;
+}
+#rewind:hover #timeline,
+#timeline.rewound {
+  opacity: 0.95;
+}
+/* While growing the bar is only progress: no knob to grab. */
+#timeline.growing {
+  pointer-events: none;
+  cursor: default;
+}
+#timeline.growing::-webkit-slider-thumb {
+  visibility: hidden;
+}
+#timeline.growing::-moz-range-thumb {
+  visibility: hidden;
+}
+#when {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #cfe0f0;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#timeline.rewound + #when {
+  opacity: 1;
+}
+/* Auto moves on once a flake is grown, so there is nothing to rewind. */
+#rewind.off {
+  display: none;
+}
+#branch {
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+body.puzzle #rewind,
+body.sky #rewind {
+  display: none;
+}
 #info {
   opacity: 0.55;
   font-variant-numeric: tabular-nums;

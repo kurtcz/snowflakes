@@ -1,5 +1,5 @@
 import './style.css';
-import type { Backend, ViewParams } from './backend';
+import type { Backend, GrowthLimits, Snapshot, Stats, ViewParams } from './backend';
 import { createWebGPU } from './webgpu';
 import { createWebGL2 } from './webgl';
 import { WeatherHud } from './hud';
@@ -32,6 +32,7 @@ import {
   LOOKAHEAD,
   bucketAhead,
   decodePath,
+  dequantize,
   encodePath,
   padPath,
   quantize,
@@ -54,6 +55,9 @@ const STEER_PACE_MS = 220; // fastest a steered flake's path advances, per bucke
 const MAX_STEPS = 120_000;
 const STALL_STEPS = 12_000;
 const GRACE_STEPS = 800;
+// Rewind and branch: GPU memory for a steered flake's snapshots (full lattice copies).
+const SNAP_BUDGET = 128 * 1024 * 1024;
+const MAX_SNAPS = 16;
 
 type Phase = 'growing' | 'holding' | 'fadeOut' | 'fadeIn';
 
@@ -160,10 +164,38 @@ async function main() {
   const steerState = (codes: Code[]) => ({ table: steerTable(padPath(codes), vapourFollows), committed: codes.length });
   const steerRingRadii = (codes: Code[]) => steerRings(codes).map((f) => f * stopRadius);
 
+  // Rewind and branch. Scrubbing needs no copies: every crystal cell keeps the
+  // step it attached at, so the renderer hides later cells (view().until). The
+  // same steps give the radius over time, read from the lattice when the bar is
+  // grabbed (stats come once a frame, hundreds of steps apart: too coarse).
+  // Branching needs the full state, so steered flakes keep a few snapshots.
+  let until = 0; // 0: live; otherwise the growth step shown
+  let untilR = 0; // and the radius it shows
+  let reach: Float32Array | null = null; // reach[r]: the step the crystal first reached hex radius r
+  let reaching = false;
+  let snaps: Snapshot[] = [];
+  let snapping = false;
+  let snapEvery = 4; // buckets between snapshots
+  let nextSnap = 0; // bucket at which the next snapshot is due
+  let lineage = 0; // bumped on every new flake or branch; late snapshots of an older one are dropped
+  let limits: GrowthLimits;
+
+  const clearRewind = () => {
+    snaps.forEach((sn) => engine.drop(sn));
+    snaps = [];
+    reach = null;
+    lineage++;
+    const count = Math.min(MAX_SNAPS, Math.max(2, Math.floor(SNAP_BUDGET / (engine.n * engine.n * 16))));
+    snapEvery = Math.max(2, Math.ceil(BUCKETS / (count + 1)));
+    nextSnap = snapEvery;
+    setUntil(0);
+  };
+
   const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[]) => {
     if (n !== engine.n) engine.resize(n);
+    clearRewind();
     stopRadius = Math.floor(engine.maxRadius * 0.84);
-    const limits = {
+    limits = {
       limitR: stopRadius,
       grace: GRACE_STEPS,
       maxSteps: MAX_STEPS,
@@ -196,6 +228,133 @@ async function main() {
     seedToString(recipe.seed) +
     (steer ? `~${encodePath(steer.codes)}` : '') +
     (engine.n === REFERENCE_N ? '' : `/${engine.n}`);
+
+  // The timeline is a growth bar: it fills to the radius grown so far (of the
+  // stop radius) and can be dragged back over it; position → radius → the first
+  // growth step that reached it. Past the grown part it snaps back to live.
+  const timeline = document.querySelector<HTMLInputElement>('#timeline')!;
+  const when = document.querySelector<HTMLSpanElement>('#when')!;
+  const branchBtn = document.querySelector<HTMLButtonElement>('#branch')!;
+  // Read the lattice and note, for each radius, the first step a cell attached
+  // at or beyond it. Then apply the bar's position, which may have moved meanwhile.
+  const readReach = () => {
+    if (reach || reaching) return;
+    reaching = true;
+    const of = lineage;
+    void engine.readState().then((st) => {
+      reaching = false;
+      if (of !== lineage) return;
+      const n = engine.n;
+      const c = n >> 1;
+      const first = new Float32Array(stopRadius + 2).fill(Infinity);
+      for (let y = 0; y < n; y++)
+        for (let x = 0; x < n; x++) {
+          const a = st[(y * n + x) * 4];
+          if (a <= 0) continue;
+          const dq = x - c;
+          const dr = y - c;
+          const d = Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
+          if (d < first.length && a < first[d]) first[d] = a;
+        }
+      for (let r = first.length - 2; r >= 0; r--) first[r] = Math.min(first[r], first[r + 1]);
+      reach = first;
+      if (until > 0) scrub();
+    });
+  };
+  function setUntil(step: number, r = 0) {
+    until = step;
+    untilR = step > 0 ? r : 0;
+    timeline.classList.toggle('rewound', until > 0);
+    branchBtn.hidden = !(until > 0 && steer);
+  }
+  // The bar's position → radius → the first step that reached it. Past what has
+  // grown, or before the lattice is read, it is live (a read is then on its way).
+  const scrub = () => {
+    const r = Math.round((Number(timeline.value) / Number(timeline.max)) * stopRadius);
+    const stats = engine.latestStats;
+    if (r >= stats.radius) return setUntil(0);
+    readReach();
+    const step = reach?.[r] ?? Infinity;
+    // Before the read lands, hold growth at the current step; scrub() runs again then.
+    setUntil(Number.isFinite(step) ? Math.max(1, step) : Math.max(1, stats.grown), r);
+  };
+  // The bar and its readout, each frame. It is progress while the flake grows,
+  // a knob to drag once it stops, and hidden while Auto moves on to the next one
+  // (a steered flake waits instead).
+  const rewindRow = document.querySelector<HTMLDivElement>('#rewind')!;
+  const showTimeline = (stats: Stats) => {
+    const off = auto && !steering;
+    rewindRow.classList.toggle('off', off);
+    if (off && until) setUntil(0);
+    const growing = !stats.done && until === 0;
+    timeline.classList.toggle('growing', growing);
+    if (growing && document.activeElement === timeline) timeline.blur();
+    const r = until ? untilR : stats.radius;
+    if (until === 0) timeline.value = String(Math.round((1000 * r) / stopRadius));
+    timeline.style.setProperty('--fill', `${Number(timeline.value) / 10}%`);
+    const pct = `${Math.round((100 * r) / stopRadius)}%`;
+    when.hidden = !branchBtn.hidden;
+    const label = `Branch at ${pct}`;
+    if (!branchBtn.hidden && branchBtn.textContent !== label) branchBtn.textContent = label;
+    const text = until
+      ? `rewound to ${pct}`
+      : stats.done
+        ? 'drag back to rewind'
+        : r >= stopRadius
+          ? 'finishing…'
+          : `growing · ${pct}`;
+    if (when.textContent !== text) when.textContent = text;
+    when.title = until && !steer ? 'Only steered flakes (W) can branch' : '';
+  };
+  timeline.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    readReach();
+  });
+  timeline.addEventListener('focus', readReach);
+  timeline.addEventListener('click', (e) => e.stopPropagation());
+  timeline.addEventListener('input', scrub);
+
+  // Branch: go back to the rewound point and grow on in weather set now. The path
+  // keeps the buckets the crystal had already read there; the GPU then holds at
+  // the first one dropped, exactly as a regrowth of the new link would.
+  const branch = () => {
+    if (!steer || until === 0 || phase === 'fadeOut') return;
+    const old = steer.codes;
+    const k = Math.max(1, Math.min(old.length, bucketAhead(untilR / stopRadius)));
+    const codes = old.slice(0, k);
+    // The newest snapshot that never read bucket k; the rest belong to the old future.
+    const keep = snaps.filter((sn) => bucketAhead(sn.stats.radius / stopRadius) < k);
+    snaps.filter((sn) => !keep.includes(sn)).forEach((sn) => engine.drop(sn));
+    snaps = keep;
+    lineage++;
+    nextSnap = (Math.floor(bucketAhead((keep.at(-1)?.stats.radius ?? 0) / stopRadius) / snapEvery) + 1) * snapEvery;
+    steer = { codes, live: true };
+    recipe = steeredRecipe(recipe.seed, codes);
+    const from = keep.at(-1);
+    if (from) {
+      engine.restore(from);
+      engine.setSteer(steerState(codes), steerRingRadii(codes));
+    } else {
+      engine.reset(recipe.stages[0].params.rho);
+      engine.setRecipe(recipe, steerRingRadii(codes), limits, steerState(codes));
+    }
+    reach = null;
+    hud.setSteered(codes);
+    // The pad starts where the old path went next, for the player to move.
+    handle = dequantize(old[k] ?? old[k - 1]);
+    lastCommit = performance.now();
+    setSteering(true);
+    setUntil(0);
+    phase = 'growing';
+    phaseStart = performance.now();
+    // The old branch stays one Back away.
+    history.pushState({ i: historyIndex() + 1 }, '', `${location.pathname}${location.search}#${flakeId()}`);
+    syncBack();
+  };
+  branchBtn.onclick = (e) => {
+    e.stopPropagation();
+    branch();
+  };
 
   // Commit the weather ahead of the crystal: the GPU holds growth at the first
   // bucket not committed, so it never grows past what the player has set.
@@ -234,7 +393,23 @@ async function main() {
   // Controls.
   // Steer: the diagram becomes a pad; the next flake grows in the weather set there.
   const steerBtn = document.querySelector<HTMLButtonElement>('#steer')!;
+  const autoBtn = document.querySelector<HTMLButtonElement>('#auto')!;
+  const syncAuto = () => (autoBtn.textContent = auto ? 'Auto: on' : 'Auto: off');
+  syncAuto();
+  // Steer and Auto exclude each other: a steered flake waits for the player. Steer
+  // switches Auto off, and back on when it ends if it was on before.
+  let autoBeforeSteer = false;
   const setSteering = (on: boolean) => {
+    if (on !== steering && !prototype) {
+      if (on) {
+        autoBeforeSteer = auto;
+        auto = false;
+      } else {
+        auto = auto || autoBeforeSteer;
+        autoBeforeSteer = false;
+      }
+      syncAuto();
+    }
     steering = on;
     steerBtn.setAttribute('aria-pressed', String(on));
     hud.setInteractive(on);
@@ -252,20 +427,18 @@ async function main() {
     handle = w;
     hud.setHandle(w);
   };
-  // Pressing the pad once the path is complete starts a new steered flake there.
+  // Pressing the pad of a rewound flake branches there, in the weather pressed
+  // (onSteer follows). On a finished flake it only moves the handle: New grows
+  // the next steered flake from it.
   hud.onPress = () => {
-    if (steering && !steer?.live && phase !== 'fadeOut') {
-      pending = null;
-      next();
-    }
+    if (steering && until > 0) branch();
   };
 
-  const autoBtn = document.querySelector<HTMLButtonElement>('#auto')!;
-  const syncAuto = () => (autoBtn.textContent = auto ? 'Auto: on' : 'Auto: off');
-  syncAuto();
   autoBtn.onclick = () => {
     auto = !auto;
+    autoBeforeSteer = false;
     syncAuto();
+    if (auto && steering) setSteering(false);
   };
   // Detail: Auto → Low → Medium → High → Max → Auto. Regrows this flake at the new size.
   const detailBtn = document.querySelector<HTMLButtonElement>('#detail')!;
@@ -299,7 +472,11 @@ async function main() {
     if (historyIndex() > 0) history.back();
   };
   window.addEventListener('keydown', (e) => {
-    if (prototype || e.target instanceof HTMLInputElement) return;
+    if (prototype) return;
+    // On the timeline its arrow keys scrub; B and Esc still work there.
+    if (e.key === 'b') branch();
+    else if (e.key === 'Escape') setUntil(0);
+    if (e.target instanceof HTMLInputElement) return;
     if (e.key === ' ' || e.key === 'n') next();
     else if (e.key === 'w') setSteering(!steering);
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
@@ -329,7 +506,8 @@ async function main() {
     time,
     seed: recipe.seed,
     look: ringOverride === null ? recipe.look : { ...recipe.look, ringW: ringOverride },
-    rings: engine.latestStats.rings.filter((s) => s > 0),
+    rings: engine.latestStats.rings.filter((s) => s > 0 && (until === 0 || s <= until)),
+    until,
   });
 
   const saveBtn = document.querySelector<HTMLButtonElement>('#save')!;
@@ -427,6 +605,10 @@ async function main() {
   // Debug hook: fast-forward growth independent of the display refresh.
   (window as unknown as { snow: unknown }).snow = {
     engine,
+    /** Move the Steer handle (as dragging on the pad would). */
+    steerTo(t: number, s: number) {
+      hud.onSteer?.({ t, s });
+    },
     exportPNG: (longSide?: number) => engine.exportPNG({ ...view(), fade: 1 }, longSide),
     async fastForward(ms: number, chunk = 300) {
       const t0 = performance.now();
@@ -551,7 +733,7 @@ async function main() {
         onGrown = null;
       }
     } else if (phase === 'holding') {
-      if (auto && !steering && t > HOLD_MS) next();
+      if (auto && !steering && until === 0 && t > HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {
@@ -576,15 +758,31 @@ async function main() {
     else stepsPerFrame = Math.min(1024, Math.ceil(stepsPerFrame * 1.06));
     skipped = 0;
 
-    const grow = (phase === 'growing' || phase === 'fadeIn') && !stats.done;
+    const grow = (phase === 'growing' || phase === 'fadeIn') && !stats.done && until === 0;
     if (grow) commitSteering(stats.radius, now);
+    if (grow) reach = null; // the lattice moved on: read it again at the next grab
+    // A steered flake keeps a snapshot every few buckets, for branching.
+    if (grow && steer && !snapping && bucketAhead(stats.radius / stopRadius) >= nextSnap) {
+      snapping = true;
+      const of = lineage;
+      nextSnap += snapEvery;
+      void engine.snapshot().then((sn) => {
+        snapping = false;
+        if (of === lineage) snaps.push(sn);
+        else engine.drop(sn);
+      });
+    }
     inFlight++;
     engine.frame(grow ? stepsPerFrame : 0, view()).then(() => inFlight--);
 
-    hud.update(stats.radius / stopRadius);
+    hud.update((until ? untilR : stats.radius) / stopRadius);
+    showTimeline(stats);
     info.textContent =
       `#${shortId()} · ${describeFlake()} · ` +
-      `step ${stats.grown.toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame · ` +
+      (until
+        ? `rewound to step ${until.toLocaleString()} of ${stats.grown.toLocaleString()} · r ${untilR}/${stopRadius} · `
+        : `step ${stats.grown.toLocaleString()} · r ${stats.radius}/${stopRadius} · `) +
+      `${stepsPerFrame}/frame · ` +
       `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps · ${engine.n}² · ${engine.name}`;
   };
   requestAnimationFrame(frame);

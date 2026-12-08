@@ -18,6 +18,12 @@
     <canvas id="view"></canvas>
     <div id="hud">
       <div id="left">
+        <div id="rewind" class="off">
+          <input id="timeline" class="growing" type="range" min="0" max="1000" value="0" step="1"
+            title="Growth so far: drag left to rewind, right to the end to resume (Esc)" aria-label="Growth timeline" />
+          <span id="when"></span>
+          <button id="branch" title="Regrow from here in the weather you set next (B)" hidden>Branch</button>
+        </div>
         <div id="info"></div>
       </div>
       <div id="controls">

@@ -31,6 +31,8 @@ export interface ViewParams {
   seed: number;
   look: Look;
   rings: number[]; // attach steps of the growth rings formed so far
+  /** Rewound view: draw the crystal as it was at this growth step (0 or absent: as it is). */
+  until?: number;
 }
 
 export interface Stats {
@@ -40,6 +42,16 @@ export interface Stats {
   /** Growth steps so far, without steps held for a steered flake's player. */
   grown: number;
   rings: number[]; // step at which each ring radius was reached (0 = not yet)
+}
+
+/**
+ * A copy of the lattice and the growth counters at one step (rewind and branch).
+ * Its stats are read back from the copy itself, so they are exact, not a frame behind.
+ */
+export interface Snapshot {
+  readonly step: number;
+  readonly stats: Stats;
+  readonly bytes: number;
 }
 
 export const EMPTY_STATS: Stats = { radius: 0, done: false, doneStep: 0, grown: 0, rings: [0, 0, 0, 0] };
@@ -67,6 +79,14 @@ export interface Backend {
   setSteer(steer: SteerState, ringRadii: number[]): void;
   /** Run `steps` model steps, then draw; resolves once the GPU has finished. */
   frame(steps: number, v: ViewParams): Promise<void>;
+  /** Copy the state after every step issued so far; resolves once its stats are read back. */
+  snapshot(): Promise<Snapshot>;
+  /** Put a snapshot's state back (same flake and lattice); growth continues from there. */
+  /** The state lattice (attach step, mass, liquid, vapour per cell, rows of n). */
+  readState(): Promise<Float32Array>;
+  restore(s: Snapshot): void;
+  /** Free a snapshot's GPU memory. */
+  drop(s: Snapshot): void;
   /** Render off-screen at high resolution and encode a PNG. */
   exportPNG(v: ViewParams, longSide?: number): Promise<Blob>;
   /** Called if the GPU context is lost. */
