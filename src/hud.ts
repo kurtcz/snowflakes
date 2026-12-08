@@ -3,7 +3,7 @@
 // In Steer mode it grows into a pad: dragging sets the weather the flake grows in.
 
 import { S_FULL, T_RANGE, waterSaturation, type FlakeRecipe, type WeatherPoint } from './params';
-import { BUCKETS, S_RANGE, SHAPES, dequantize, padPath, regimeLabel, shapeAt, type Code } from './steer';
+import { BUCKETS, S_RANGE, DOTS, dequantize, padPath, regimeLabel, shapeAt, type Code } from './steer';
 
 const W = 150;
 const H = 74;
@@ -80,7 +80,7 @@ export class WeatherHud {
     const hit = this.svg.appendChild(el('polyline', { points: arc.join(' '), class: 'saturation-hit' }));
     hit.appendChild(el('title', {})).textContent =
       'Water saturation: clouds sit near this line. Above it, only in the lab.';
-    for (const { at: a, label } of SHAPES) {
+    for (const { at: a, label } of DOTS) {
       const c = el('circle', { cx: x(a.t), cy: y(a.s), r: 1.6, class: 'anchor' });
       c.appendChild(el('title', {})).textContent = label;
       this.svg.appendChild(c);

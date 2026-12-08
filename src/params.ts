@@ -55,11 +55,15 @@ export const REGIMES: Record<string, GrowthParams> = {
   sectoredPlate: { rho: 0.8, beta: 2.6, alpha: 0.006, theta: 0.005, kappa: 0.05, mu: 0.015, gamma: 0.0001, sigma: 0 },
   ribbedPlate: { rho: 0.5, beta: 1.3, alpha: 0.08, theta: 0.025, kappa: 0.003, mu: 0.07, gamma: 0.00005, sigma: 0 },
   thinArms: { rho: 0.5, beta: 1.4, alpha: 0.1, theta: 0.005, kappa: 0.001, mu: 0.04, gamma: 0.0001, sigma: 0 },
+  warmDendrite: { rho: 0.65, beta: 1.75, alpha: 0.2, theta: 0.026, kappa: 0.15, mu: 0.015, gamma: 0.0001, sigma: 0 },
 };
 
 // Where each regime sits on the Nakaya diagram (temperature °C, supersaturation
 // 0–1): plates near −2 °C and below −17 °C, dendrites around −15 °C when the air
-// is humid, plain plates when it is dry.
+// is humid, plain plates when it is dry. Near −2 °C, air far above water
+// saturation (~0.08 g/m³ there) grows dendrites too, as on Nakaya's diagram.
+// That warm dendrite is not picked by distance like the others (nothing else
+// sits near −2 °C, so it would win far from home); see warmDendriteChance.
 export const ANCHORS: Record<string, WeatherPoint & { label: string }> = {
   ribbedPlate: { t: -3, s: 0.3, label: 'Ribbed plate' },
   sideBranch: { t: -12, s: 0.55, label: 'Branched star' },
@@ -67,6 +71,7 @@ export const ANCHORS: Record<string, WeatherPoint & { label: string }> = {
   fernDendrite: { t: -15, s: 0.92, label: 'Fern dendrite' },
   thinArms: { t: -17, s: 0.55, label: 'Thin arms' },
   sectoredPlate: { t: -19, s: 0.35, label: 'Sectored plate' },
+  warmDendrite: { t: -2, s: 0.5, label: 'Stellar dendrite' },
 };
 export const T_RANGE = [-22, -2] as const;
 
@@ -100,15 +105,31 @@ export function iceExcess(t: number, rhWater: number): number {
   return density((rhWater / 100) * satWater(t) - satIce(t), t);
 }
 
+/**
+ * How likely a random flake is to grow as a warm dendrite at w: zero unless the
+ * air near −2 °C is well above water saturation, rising with the excess vapour,
+ * as branchiness in steer.ts does for steered flakes.
+ */
+function warmDendriteChance(w: WeatherPoint): number {
+  if (w.t < -4.5) return 0;
+  const excess = w.s - waterSaturation(w.t) - 0.05;
+  return Math.min(1, Math.max(0, 5 * excess)) * Math.exp(-(((w.t + 2) / 1.5) ** 2));
+}
+
 // Picks a regime near a weather point; nearer anchors are much more likely.
 function regimeAt(rand: () => number, w: WeatherPoint): string {
-  const names = Object.keys(ANCHORS);
+  // One draw decides both, so where the warm dendrite cannot grow a seed keeps
+  // the regime it had before the warm dendrite existed.
+  const u = rand();
+  const warm = warmDendriteChance(w);
+  if (u < warm) return 'warmDendrite';
+  const names = Object.keys(ANCHORS).filter((k) => k !== 'warmDendrite');
   const weights = names.map((k) => {
     const a = ANCHORS[k];
     const d2 = ((a.t - w.t) / 4) ** 2 + ((a.s - w.s) / 0.25) ** 2;
     return Math.exp(-d2 * 1.5);
   });
-  let x = rand() * weights.reduce((a, b) => a + b, 0);
+  let x = ((u - warm) / (1 - warm)) * weights.reduce((a, b) => a + b, 0);
   for (let i = 0; i < names.length; i++) if ((x -= weights[i]) <= 0) return names[i];
   return names[names.length - 1];
 }

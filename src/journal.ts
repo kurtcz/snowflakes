@@ -5,7 +5,7 @@
 // diagram and the link, as one image.
 
 import { S_FULL, T_RANGE, recipeFromSeed, seedFromString, waterSaturation, type WeatherPoint } from './params';
-import { SHAPES, decodePath, dequantize, padPath } from './steer';
+import { DOTS, decodePath, dequantize, padPath } from './steer';
 
 const KEY = 'snowflakes.journal.v1';
 
@@ -451,7 +451,7 @@ function drawDiagram(g: CanvasRenderingContext2D, path: WeatherPoint[], b: { x: 
   g.stroke();
   g.setLineDash([]);
   // The growth regimes.
-  for (const { at: a } of SHAPES) {
+  for (const { at: a } of DOTS) {
     g.fillStyle = 'rgba(160,190,220,0.5)';
     g.beginPath();
     g.arc(x(a.t), y(a.s), 4, 0, Math.PI * 2);

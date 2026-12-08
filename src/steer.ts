@@ -5,7 +5,7 @@
 // yet committed, so a live, steered flake and its regrowth from the link go
 // through exactly the same parameters at exactly the same radii.
 
-import { ANCHORS, T_RANGE, mulberry32, recipeFromSeed, type FlakeRecipe, type GrowthParams, type WeatherPoint } from './params';
+import { ANCHORS, S_FULL, T_RANGE, mulberry32, recipeFromSeed, waterSaturation, type FlakeRecipe, type GrowthParams, type WeatherPoint } from './params';
 
 export const BUCKETS = 48;
 /** Buckets committed beyond the one the GPU is known to be in (hides readback lag). */
@@ -53,6 +53,18 @@ export const SHAPES = [
 export type ShapeKey = (typeof SHAPES)[number]['key'];
 const TOP = SHAPES.length - 1;
 
+/**
+ * The dots on the pad and the journal card: each shape where it typically
+ * grows, plus the warm plate region near −2 °C, which grows plates when the air
+ * is near water saturation and dendrites well above it. Kept apart from SHAPES,
+ * whose points also place Today's flake letters.
+ */
+export const DOTS: readonly { label: string; at: WeatherPoint }[] = [
+  ...SHAPES,
+  { label: 'Hexagonal plate', at: { t: -2, s: 0.06 / S_FULL } },
+  { label: 'Stellar dendrite', at: { t: -2, s: 0.16 / S_FULL } },
+];
+
 /** The warm band where real crystals grow as columns and needles, which a 2D lattice cannot. */
 export const COLUMN_BAND = [-9, -4] as const;
 
@@ -62,13 +74,18 @@ export const COLUMN_BAND = [-9, -4] as const;
  * at every temperature, fastest around −15 °C, where stellar dendrites and ferns
  * grow near water saturation; towards −10 and −20 °C the same humidity gives
  * plates and stellar plates; in the column band (about −4 to −9 °C) a flake
- * stays a compact plate whatever the humidity.
+ * stays a compact plate whatever the humidity. Near −2 °C, air far above water
+ * saturation grows dendrites again, as on Nakaya's diagram.
  */
 export function branchiness(w: WeatherPoint): number {
   const warm = Math.min(1, Math.max(0, (w.t + 10) / 8)); // 0 at −10 °C, 1 at −2 °C
   const dendrite = 0.35 - 0.13 * warm + 0.65 * Math.exp(-(((w.t + 15) / 3.2) ** 2));
   const columns = 1 - 0.75 * Math.exp(-(((w.t + 6.5) / 1.8) ** 2));
-  return Math.min(TOP, Math.max(0, 9 * (w.s - 0.18) * dendrite * columns));
+  // Nakaya's warm plate region near −2 °C turns dendritic too once the air is
+  // well above water saturation (which sits low here, ~0.08 g/m³): 0.16 g/m³
+  // grows stellar dendrites, more grows ferns; near saturation it stays a plate.
+  const warmDendrite = 20 * Math.max(0, w.s - waterSaturation(w.t) - 0.05) * Math.exp(-(((w.t + 2) / 1.5) ** 2));
+  return Math.min(TOP, Math.max(0, 9 * (w.s - 0.18) * dendrite * columns + warmDendrite));
 }
 
 /** Growth parameters for a point on the diagram: its place on the ladder, blended between rungs. */
