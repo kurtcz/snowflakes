@@ -46,6 +46,7 @@ import {
 import { initNav } from './nav';
 import { initPuzzle, todaysPuzzle } from './puzzle';
 import { initSky } from './sky';
+import { Journal } from './journal';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -84,8 +85,8 @@ async function main() {
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
   // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>".
   type FlakeRef = { seed: number; n: number; path?: Code[] };
-  const parseHash = (): FlakeRef | null => {
-    const [idText, nText] = location.hash.slice(1).split('/');
+  const parseHash = (hash = location.hash.slice(1)): FlakeRef | null => {
+    const [idText, nText] = hash.split('/');
     const [seedText, pathText] = (idText ?? '').split('~');
     const seed = seedFromString(seedText ?? '');
     if (seed === null) return null;
@@ -602,6 +603,102 @@ async function main() {
   // The info line abbreviates a steered flake's path.
   const shortId = () => (steer ? flakeId().replace(/~[\w-]+/, '~…') : flakeId());
 
+  // The journal: pinned flakes with names, and their specimen cards (src/journal.ts).
+  // The whole flake, whatever the growth bar shows.
+  const fullView = (): ViewParams => ({ ...view(), fade: 1, until: 0, rings: engine.latestStats.rings.filter((s) => s > 0) });
+  const shareLink = (id: string) =>
+    native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${id}` : '') : `${location.origin}${location.pathname}#${id}`;
+  // The pinnable flake: shown, grown and no longer being steered.
+  const currentFlake = () =>
+    !parked && (phase === 'growing' || phase === 'holding') && engine.latestStats.done && !steer?.live ? flakeId() : null;
+  const journal = new Journal({
+    current: currentFlake,
+    grow(id) {
+      if (skyMode) {
+        location.href = `${location.pathname}#${id}`; // the demo regrows it; the sky panel would not match
+        return;
+      }
+      const f = parseHash(id);
+      if (!f || id === currentFlake()) return;
+      if (steering) setSteering(false);
+      history.pushState({ i: historyIndex() + 1 }, '', `${location.pathname}${location.search}#${id}`);
+      syncBack();
+      pending = f;
+      next();
+    },
+    async photo(side) {
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const long = Math.min(4096, Math.ceil(side * Math.max(aspect, 1 / aspect)));
+      const bmp = await createImageBitmap(await engine.exportPNG(fullView(), long));
+      const s = Math.min(bmp.width, bmp.height);
+      const sq = await createImageBitmap(bmp, (bmp.width - s) >> 1, (bmp.height - s) >> 1, s, s, {
+        resizeWidth: side,
+        resizeHeight: side,
+        resizeQuality: 'high',
+      });
+      bmp.close();
+      return sq;
+    },
+    link: shareLink,
+    async save(blob, name) {
+      const done = await savePNG(blob, name);
+      if (done) toast(done);
+    },
+    // Only where the card can go to a share sheet as a file, and Save does something
+    // else (in the iOS app Save is that share sheet already).
+    share: nativeShare
+      ? (blob, name, title, text) => nativeShare!(title, text, { blob, name })
+      : !native && navigator.canShare?.({ files: [new File([], 'x.png', { type: 'image/png' })] })
+        ? async (blob, name, title, text) => {
+            try {
+              await navigator.share({ title, text, files: [new File([blob], name, { type: 'image/png' })] });
+            } catch (err) {
+              if ((err as DOMException).name !== 'AbortError') throw err;
+            }
+          }
+        : null,
+    toast,
+  });
+  const pinBtn = document.querySelector<HTMLButtonElement>('#pin')!;
+  const journalBtn = document.querySelector<HTMLButtonElement>('#journal-btn')!;
+  const pin = () => {
+    // The sky prototype keeps its place and day in the address.
+    const q = new URLSearchParams(location.search);
+    const place = (skyMode && q.get('place')) || '';
+    const day = place ? (q.get('day') ?? new Date().toISOString().slice(0, 10)) : '';
+    const dayText = day && new Date(`${day}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    const rim = steer ? summary(steer.codes).at(-1)?.regime : recipe.regimes.at(-1);
+    void journal.pin(
+      place ? `Sky over ${place}, ${dayText}` : steer ? 'Steered' : 'Random',
+      describeFlake(),
+      place ? `${place}, ${dayText}` : rim ? ANCHORS[rim].label : 'Snowflake',
+    );
+  };
+  pinBtn.onclick = (e) => {
+    e.stopPropagation();
+    pin();
+  };
+  journalBtn.onclick = (e) => {
+    e.stopPropagation();
+    journal.toggle();
+  };
+  const syncJournal = () => {
+    const cur = currentFlake();
+    const pinned = cur !== null && journal.has(cur);
+    pinBtn.disabled = cur === null;
+    pinBtn.setAttribute('aria-pressed', String(pinned));
+    pinBtn.textContent = pinned ? 'Pinned' : 'Pin';
+    pinBtn.title = cur === null ? 'Pin it once it has grown (P)' : pinned ? 'In your journal: open it there (P)' : 'Pin this flake to your journal (P)';
+    journalBtn.setAttribute('aria-pressed', String(journal.open));
+    journal.sync();
+  };
+  window.addEventListener('keydown', (e) => {
+    if (puzzleMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
+    if (e.key === 'p') pin();
+    else if (e.key === 'j') journal.toggle();
+    else if (e.key === 'Escape' && journal.open) journal.close();
+  });
+
   // Debug hook: fast-forward growth independent of the display refresh.
   (window as unknown as { snow: unknown }).snow = {
     engine,
@@ -731,6 +828,7 @@ async function main() {
         phaseStart = now;
         onGrown?.();
         onGrown = null;
+        journal.grown();
       }
     } else if (phase === 'holding') {
       if (auto && !steering && until === 0 && t > HOLD_MS) next();
@@ -777,6 +875,7 @@ async function main() {
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
     showTimeline(stats);
+    syncJournal();
     info.textContent =
       `#${shortId()} · ${describeFlake()} · ` +
       (until

@@ -71,6 +71,21 @@ every few path points (up to 16, 128 MB at most) and the rest regrown from the
 nearest one. A random flake can be rewound but not branched, since its noise
 isn't recorded.
 
+P / **Pin**: keeps the grown flake in your **journal** (J / **Journal**), and
+asks you to name it. An entry is the flake's link (seed, lattice and path), its
+name, the date, where it came from (random, steered, or the sky over a place
+and day) and the weather it grew in, with a small thumbnail; it lives in
+`localStorage`, in this browser only (`src/journal.ts`). Grow (or the
+thumbnail) regrows it. **Save card** saves a **specimen card** to disk, a
+1500 × 2100 PNG (5 × 7 in at 300 dpi): the photograph, the name, the weather
+path on the Nakaya diagram, the weather in words and the link that regrows it.
+**Share card** sends it to the share sheet, and is shown only where a browser
+can share files (most phones; not desktop Chrome or Firefox) and Save does
+something else (the iOS app's Save is the share sheet already). A card for a
+flake not on screen grows it first.
+Whoever opens the link can pin the flake in their own journal, and remix a
+steered one with Rewind and Branch.
+
 Work grows roughly with the cube of the lattice size, so **Auto** measures the
 GPU first: a short benchmark (a few hundred ms, cached in `localStorage`) gives
 the cost per step and per simulated cell, and the largest size up to High whose
@@ -187,6 +202,7 @@ Platform notes:
 - `src/hud.ts` — the Nakaya diagram overlay (and the Steer pad)
 - `src/puzzle.ts` — the Reverse-the-weather prototype (`?puzzle`): regions, targets, its panel
 - `src/sky.ts` — the Today's-flake prototype (`?sky`): forecast to weather path, the fall, its panel
+- `src/journal.ts` — the journal of pinned flakes, its panel and the specimen card
 - `src/nav.ts` — the switcher between the demo and the prototypes
 - `src/main.ts` — loop and UI
 - `src/platform.ts` — web vs. native differences: logging, Save, the Android bridge
@@ -197,7 +213,8 @@ Platform notes:
 ## Ideas: from demo to toy or game
 
 Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
-and branch, without the time-lapse export). Ideas A and 4
+and branch, without the time-lapse export), and so is the first half of C (the
+journal and specimen cards). Ideas A and 4
 have prototypes (`?puzzle`, parked, and `?sky`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
@@ -280,7 +297,7 @@ through, so hand that weather to the player instead of a random walk.
   falls faster and grows less. On landing, the flake
   gets the full macro-photography render. Each sky is a seed (roguelite runs),
   with a gallery of every landing.
-- **C. Field guide (collecting).** Snow crystals have a classification of
+- **C. Field guide (collecting).** *(The journal and cards are built.)* Snow crystals have a classification of
   about 80 types (stellar dendrites, sectored plates, fernlike, …); find the
   conditions for each to fill a field guide. Alongside it, a journal: pin
   favourite flakes with a name, date and the weather they grew in (seed and
@@ -305,7 +322,7 @@ its two halves differ a lot in cost.
 | 1 | **Steer the fall** (1) | S–M | The foundation: A, 6, 4 and the remixing in C all need a weather path that a person sets. The breath-into-the-mic moment is the most memorable thing on the list. |
 | 2 | **Rewind and branch** (6) | M | Multiplies 1 and A: undo in the puzzle, "what if" in the toy, and time-lapse export. Watch the memory: one 768² snapshot is ~10 MB, so space snapshots by radius and keep them few. |
 | 3 | **Today's flake over your city** (4) | S | Unique and scientifically honest, and new every day. Turning a forecast profile into a weather path is easy once 1 exists. Needs location and network, so the offline app falls back to a random sky. |
-| 4 | **Journal and specimen cards** (C, first half) | S | The sharing loop: name it, pin it, send a card that regrows the flake. Mostly UI on top of seeds and paths that already exist. |
+| 4 | **Journal and specimen cards** (C, first half) *(built)* | S | The sharing loop: name it, pin it, send a card that regrows the flake. Mostly UI on top of seeds and paths that already exist. |
 | 5 | **Reverse the weather** (A) | M | The only idea with a daily reason to come back, and it teaches the Nakaya diagram, but the prototype felt like guessing: a humid centre decides how the rim looks, so a path can't be read slot by slot (see A). Needs a fix for that before a similarity score is worth building. |
 | 6 | **The flake plays itself** (3, second half) | S | Web Audio and the radius the GPU already reports are enough for notes pitched by radius and ring chimes. Turns watching into listening. |
 | 7 | **Songs as flakes** (3, first half) | S–M after steering | "What does this song look like as a snowflake?" is the most shareable question on the list. Analyse a song the user picks (or listen through the mic) into a weather path over the song's length: bass → temperature, loudness → supersaturation, so choruses grow branches and quiet passages grow plates. The path is plain data, so the link regrows the flake without the audio. Streaming apps can't be tapped, so it takes local files or the mic. |
