@@ -21,7 +21,7 @@ struct Recipe {
   steerCommitted: u32,      // buckets the player has set; growth holds at the next one
   _p4: u32,
   _p5: u32,
-  steer: array<vec4f, 96>,  // per bucket: (beta, alpha, theta, kappa), (mu, gamma, -, -)
+  steer: array<vec4f, 96>,  // per bucket: (beta, alpha, theta, kappa), (mu, gamma, rho or 0, -)
 };
 
 // Per-step parameters, derived on the GPU from the crystal's radius so growth
@@ -37,7 +37,7 @@ struct Cur {
   kappa: f32,
   mu: f32,
   gamma: f32,
-  _p2: f32,
+  rho: f32,          // vapour held in the reservoir this step
   _p3: f32,
 };
 

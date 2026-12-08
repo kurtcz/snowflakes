@@ -77,16 +77,27 @@ export const T_RANGE = [-22, -2] as const;
  */
 export const S_FULL = 0.35;
 
+// Saturation vapour pressure over liquid water and over ice (hPa), after Buck (1996).
+const satWater = (t: number) => 6.1121 * Math.exp((18.678 - t / 234.5) * (t / (257.14 + t)));
+const satIce = (t: number) => 6.1115 * Math.exp((23.036 - t / 333.7) * (t / (279.82 + t)));
+const density = (hPa: number, t: number) => ((hPa * 100) / (461.5 * (t + 273.15))) * 1000; // g/m³
+
 /**
  * The water-saturation arc: s where air is saturated with respect to liquid
- * water, which is where clouds sit. Vapour pressures over water and ice after
- * Buck (1996); the gap between them, as vapour density, peaks near −12 °C.
+ * water, which is where clouds sit. The gap between the two saturations, as
+ * vapour density, peaks near −12 °C.
  */
 export function waterSaturation(t: number): number {
-  const ew = 6.1121 * Math.exp((18.678 - t / 234.5) * (t / (257.14 + t))); // hPa
-  const ei = 6.1115 * Math.exp((23.036 - t / 333.7) * (t / (279.82 + t))); // hPa
-  const excess = ((ew - ei) * 100) / (461.5 * (t + 273.15)) * 1000; // g/m³
-  return excess / S_FULL;
+  return density(satWater(t) - satIce(t), t) / S_FULL;
+}
+
+/**
+ * Vapour beyond ice saturation (g/m³; negative when the air is too dry for ice
+ * to grow) in air at t °C whose relative humidity, as forecasts give it, is
+ * relative to liquid water.
+ */
+export function iceExcess(t: number, rhWater: number): number {
+  return density((rhWater / 100) * satWater(t) - satIce(t), t);
 }
 
 // Picks a regime near a weather point; nearer anchors are much more likely.

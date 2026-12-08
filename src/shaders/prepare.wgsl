@@ -81,6 +81,8 @@ fn main() {
     cur.kappa = a.w;
     cur.mu = b.x;
     cur.gamma = b.y;
+    // A path that carries vapour (rho > 0) moves the air around the crystal too.
+    cur.rho = select(R.rho, b.z, b.z > 0.0);
   } else {
     // Stage parameters at this radius fraction.
     var i = 0u;
@@ -101,6 +103,7 @@ fn main() {
     cur.kappa = a.w;
     cur.mu = b.x;
     cur.gamma = b.y;
+    cur.rho = R.rho;
   }
 
   // Only a window around the crystal is simulated; the vapour reservoir sits

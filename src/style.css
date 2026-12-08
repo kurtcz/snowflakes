@@ -188,3 +188,461 @@ button:disabled {
   pointer-events: none;
   font-size: 15px;
 }
+
+/* Reverse the weather (?puzzle): a panel on the right, the flake on the canvas. */
+body.puzzle #left,
+body.puzzle #controls {
+  display: none;
+}
+/* The flake sits left of the panel, which is docked to the right edge: the canvas
+   ends at the panel's border. The target's picture covers exactly the canvas. */
+body.puzzle #view,
+body.sky #view,
+#compare {
+  width: calc(100vw - 356px);
+}
+body.puzzle #view {
+  cursor: default;
+}
+#compare {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 100vh;
+  object-fit: fill;
+  pointer-events: none;
+  opacity: 0;
+}
+#compare.show {
+  opacity: 1;
+}
+#puzzle,
+#skypanel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  width: 356px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) 12px;
+  background: #060b14;
+  border-left: 1px solid rgba(160, 190, 220, 0.15);
+  backdrop-filter: blur(10px);
+  overflow-y: auto;
+  color: #cfe0f0;
+}
+#puzzle img {
+  display: block;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.p-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.p-title {
+  font-size: 13px;
+}
+.p-target {
+  padding: 4px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.p-target img {
+  width: 96px;
+  height: 96px;
+  pointer-events: none;
+}
+.p-target span {
+  font-size: 10px;
+  opacity: 0.7;
+}
+.p-slots {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.p-slot {
+  border-radius: 10px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-height: 76px;
+}
+.p-slot small {
+  opacity: 0.55;
+  font-size: 10px;
+}
+.p-slot.sel {
+  border-color: rgba(220, 235, 255, 0.85);
+  background: rgba(160, 190, 220, 0.22);
+}
+.p-slot.empty .p-chip {
+  opacity: 0.45;
+}
+.p-slot .p-chip {
+  flex-direction: column;
+}
+.p-slot .p-chip img {
+  width: 40px;
+  height: 40px;
+}
+.p-palette {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+.p-region {
+  border-radius: 10px;
+  padding: 4px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.15;
+}
+.p-region img {
+  width: 48px;
+  height: 48px;
+}
+.p-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.p-grow {
+  background: rgba(160, 200, 240, 0.28);
+  border-color: rgba(200, 225, 250, 0.6);
+}
+.p-status {
+  min-height: 2.8em;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.p-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+.p-chip img {
+  width: 22px;
+  height: 22px;
+}
+.p-guesses {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.p-guesses li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 8px;
+}
+.p-guesses li:hover {
+  background: rgba(160, 190, 220, 0.1);
+}
+.p-guesses li > img {
+  width: 56px;
+  height: 56px;
+}
+.p-mark {
+  margin-left: auto;
+  color: #bfe8c8;
+  font-size: 15px;
+}
+@media (max-width: 760px) {
+  #puzzle,
+  #skypanel {
+    top: auto;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    top: 46vh;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: auto;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid rgba(160, 190, 220, 0.15);
+    background: rgba(6, 12, 22, 0.72);
+  }
+  /* Narrow screens: the flake above, the panel below. */
+  body.puzzle #view,
+  body.sky #view,
+  #compare {
+    width: 100vw;
+    height: 45vh;
+  }
+}
+
+/* The switcher between the demo and the prototypes (src/nav.ts), top left. */
+#modes {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(6, 12, 22, 0.55);
+  border: 1px solid rgba(160, 190, 220, 0.15);
+  backdrop-filter: blur(8px);
+  z-index: 2;
+}
+#modes > * {
+  padding: 4px 11px;
+  border-radius: 999px;
+  color: #9fb3c8;
+  text-decoration: none;
+  white-space: nowrap;
+}
+#modes a:hover {
+  background: rgba(160, 190, 220, 0.14);
+  color: #cfe0f0;
+}
+#modes [aria-current] {
+  background: rgba(160, 190, 220, 0.2);
+  color: #eaf4ff;
+}
+#modes .soon {
+  opacity: 0.45;
+  font-style: italic;
+  cursor: default;
+}
+
+/* Today's flake (?sky): the forecast panel on the right, as the puzzle's. */
+body.sky #view {
+  cursor: default;
+}
+body.sky #hud {
+  /* Clear of the docked panel (356px) and a gap. */
+  right: 364px;
+}
+body.sky-empty #hud {
+  visibility: hidden;
+}
+body.sky #back,
+body.sky #next,
+body.sky #auto,
+body.sky #steer,
+body.sky #detail {
+  display: none;
+}
+#skypanel > * {
+  flex-shrink: 0; /* a short screen scrolls the panel instead of squeezing its parts */
+}
+.s-place {
+  display: flex;
+  gap: 6px;
+}
+.s-place input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(160, 190, 220, 0.25);
+  background: rgba(160, 190, 220, 0.06);
+  color: #eaf4ff;
+  font: inherit;
+}
+.s-place button {
+  padding: 6px 11px;
+}
+.s-title {
+  font-size: 14px;
+  color: #eaf4ff;
+}
+.s-days {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.s-days button {
+  padding: 2px 11px;
+  font-size: 15px;
+}
+.s-day {
+  flex: 1;
+  text-align: center;
+}
+.s-sounding {
+  width: 100%;
+  height: auto;
+}
+.s-sounding .grid {
+  stroke: rgba(160, 190, 220, 0.12);
+}
+.s-sounding .zero {
+  stroke: rgba(240, 200, 140, 0.55);
+  stroke-dasharray: 3 3;
+}
+.s-sounding .ax {
+  fill: #9fb3c8;
+  font-size: 8px;
+  text-anchor: middle;
+  opacity: 0.7;
+}
+.s-sounding .ax.end {
+  text-anchor: end;
+  fill: #f0c890;
+  opacity: 1;
+}
+.s-sounding .temp {
+  fill: none;
+  stroke: #cfe0f0;
+  stroke-width: 1.4;
+}
+.s-sounding .ice,
+.s-legend .k-ice {
+  fill: #9fd4ff;
+  background: #9fd4ff;
+}
+.s-sounding .dry {
+  fill: #02040a;
+  stroke: #6f8399;
+}
+.s-legend .k-dry {
+  border: 1px solid #6f8399;
+}
+.s-sounding .grow,
+.s-legend .k-grow {
+  fill: rgba(140, 200, 255, 0.18);
+  background: rgba(140, 200, 255, 0.3);
+}
+.s-sounding .melt {
+  stroke: #f0c890;
+  stroke-dasharray: 4 2;
+}
+.s-sounding .ground {
+  fill: rgba(120, 100, 80, 0.35);
+}
+.s-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 10px;
+  opacity: 0.75;
+}
+.s-legend span {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: 4px;
+}
+.s-legend .k-grow {
+  border-radius: 2px;
+}
+.s-story {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #eaf4ff;
+  min-height: 3em;
+}
+.s-note {
+  margin-top: auto;
+  font-size: 10px;
+  opacity: 0.5;
+}
+@media (max-width: 760px) {
+  /* Narrow screens: the panel covers the HUD, so it goes. */
+  body.sky #hud {
+    display: none;
+  }
+}
+.s-days .s-day {
+  flex: 1;
+  padding: 3px 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.s-days .s-day[aria-expanded='true'] {
+  background: rgba(160, 190, 220, 0.2);
+}
+.s-cal {
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(160, 190, 220, 0.05);
+  border: 1px solid rgba(160, 190, 220, 0.15);
+  font-size: 12px;
+}
+.s-cal[hidden] {
+  display: none;
+}
+.s-cal button {
+  backdrop-filter: none;
+}
+.s-cal button:disabled {
+  opacity: 0.25;
+  cursor: default;
+  background: none;
+}
+.c-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.c-head button {
+  padding: 1px 8px;
+}
+.c-title {
+  flex: 1;
+  text-align: center;
+  color: #eaf4ff;
+}
+.c-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.c-wd {
+  text-align: center;
+  opacity: 0.45;
+  padding: 2px 0;
+}
+.c-grid button {
+  padding: 4px 0;
+  border-color: transparent;
+  background: none;
+  font-variant-numeric: tabular-nums;
+}
+.c-grid button:not(:disabled):hover {
+  background: rgba(160, 190, 220, 0.18);
+}
+.c-grid button.today {
+  border-color: rgba(160, 190, 220, 0.4);
+}
+.c-grid button.on {
+  background: rgba(160, 200, 240, 0.35);
+  color: #fff;
+}
+.c-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.c-foot button {
+  padding: 2px 10px;
+}

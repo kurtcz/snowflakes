@@ -64,6 +64,47 @@ re-measures. A flake is its seed plus its lattice: `#0e38eee1` grows at 768,
 `#0e38eee1/512` at 512, so links regrow the exact flake whatever the viewer's
 setting.
 
+`?puzzle` (or `?puzzle=<n>`): a prototype of Reverse the weather (idea A
+below), without a score. A target flake grows from a hidden path of two or three
+waypoints, each one of five weather regions (`src/puzzle.ts`). You spell the
+path from the centre outwards and grow guesses, holding the target (or C) to
+show it in place of your flake. Without a number puzzle `n` is today's, counted
+from 1 January 2026; flakes grow at 384² unless `?n=` is given.
+
+The prototype is parked, not finished: in this model a humid centre decides how
+the rim looks, so the slots can't be read one by one (see idea A). `?vapour=1`
+is the experiment from that test: steered flakes' vapour follows the path
+instead of staying at the first point's (WebGPU only; without it links regrow
+as before). A switcher at the top left (`src/nav.ts`) moves between the demo
+and the prototypes.
+
+`?sky`: a prototype of Today's flake over your city (idea 4 below,
+`src/sky.ts`). It reads the Open-Meteo forecast (no key) for a place: the
+temperature and humidity at each pressure level, from the ground to 12 km, over
+any day from 24 March 2021 (when its stored height data starts) to two days
+ahead, picked with the arrows or a calendar. Days in the last three months come
+from the forecast API; older ones from the Historical Forecast API, which can
+take several seconds for days nobody asked for lately. Past days are the
+forecast as it was run, not observations. For each day it takes the hour with the
+deepest layer that is below freezing, humid enough for ice (humidity is given
+relative to water, so it is converted to vapour beyond ice saturation), and
+reaches −8 °C somewhere for ice to start. That layer, from its top down, becomes
+a steered flake's weather path. Air colder than −25 °C grows columns in nature,
+which the 2D model cannot, so a flake seeded up there starts its plate below
+it. Then the flake falls on: through more than 250 m of above-freezing air it
+melts and arrives as rain, or as freezing rain if the ground is below freezing
+again; through less, as wet snow; through none, as snow. A day with no such
+layer has no flake. In summer ice still grows high in the cloud (around 6 to
+8 km in Prague) and melts kilometres up, so summer days are rain: a July in
+Prague gave 21 flakes, all of them rain. Search for a place by name, or use
+your location, which is named by BigDataCloud's keyless reverse lookup (sent
+rounded to about a km); the
+address (`&lat=…&lon=…&place=…&day=…`) holds the place and day, and the last
+place is remembered. The seed (light and lens) comes from the place and the
+day, so everyone gets the same flake. Known limit: thunderstorm clouds are
+smaller than the forecast's grid, so the tropics rarely get a flake, though
+their storms are full of ice.
+
 URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake,
 `?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height.
 
@@ -128,6 +169,9 @@ Platform notes:
 - `src/params.ts` — seed → weather path, growth regimes and photographic look
 - `src/steer.ts` — Steer mode: the weather → parameter map, the path table and its link encoding
 - `src/hud.ts` — the Nakaya diagram overlay (and the Steer pad)
+- `src/puzzle.ts` — the Reverse-the-weather prototype (`?puzzle`): regions, targets, its panel
+- `src/sky.ts` — the Today's-flake prototype (`?sky`): forecast to weather path, the fall, its panel
+- `src/nav.ts` — the switcher between the demo and the prototypes
 - `src/main.ts` — loop and UI
 - `src/platform.ts` — web vs. native differences: logging, Save, the Android bridge
 - `public/` — web app manifest, icons, service worker (`sw.js`)
@@ -136,8 +180,8 @@ Platform notes:
 
 ## Ideas: from demo to toy or game
 
-Idea 1 is built (Steer mode, without tilt and microphone yet); the rest are
-not. The thread through them: a flake records the weather it fell
+Idea 1 is built (Steer mode, without tilt and microphone yet). Ideas A and 4
+have prototypes (`?puzzle`, parked, and `?sky`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
 ### Toys
@@ -204,7 +248,12 @@ through, so hand that weather to the player instead of a random walk.
   par number of waypoints, and matching it with fewer is under par.
   Deterministic growth makes it fair and
   shareable, Wordle-style, and players learn the Nakaya diagram without
-  noticing. Best depth for the effort.
+  noticing. Caveat, from the `?puzzle` prototype: the slots do not read
+  independently. In this model a humid centre leaves vapour round the crystal
+  that fills a dry rim out into a hexagon, so the centre decides how the rim
+  looks, and guessing a path slot by slot feels like random guessing. Letting
+  the vapour follow the path (`?vapour=1`, WebGPU only) made the middle slot
+  legible but not the centre.
 - **B. The Fall (immersive).** You are the flake, falling 3 km through a cloud
   column in first person, drifting between layers of air (cold and humid, warm
   and dry) shown as volumetric haze; what you fly through is what you become.
@@ -237,10 +286,10 @@ its two halves differ a lot in cost.
 | # | Idea | Effort | Why here |
 |---|------|--------|----------|
 | 1 | **Steer the fall** (1) | S–M | The foundation: A, 6, 4 and the remixing in C all need a weather path that a person sets. The breath-into-the-mic moment is the most memorable thing on the list. |
-| 2 | **Reverse the weather** (A) | M | The only idea with a daily reason to come back, and it teaches the Nakaya diagram. Needs 1 plus a similarity score. |
-| 3 | **Rewind and branch** (6) | M | Multiplies 1 and A: undo in the puzzle, "what if" in the toy, and time-lapse export. Watch the memory: one 768² snapshot is ~10 MB, so space snapshots by radius and keep them few. |
-| 4 | **Today's flake over your city** (4) | S | Unique and scientifically honest, and new every day. Turning a forecast profile into a weather path is easy once 1 exists. Needs location and network, so the offline app falls back to a random sky. |
-| 5 | **Journal and specimen cards** (C, first half) | S | The sharing loop: name it, pin it, send a card that regrows the flake. Mostly UI on top of seeds and paths that already exist. |
+| 2 | **Rewind and branch** (6) | M | Multiplies 1 and A: undo in the puzzle, "what if" in the toy, and time-lapse export. Watch the memory: one 768² snapshot is ~10 MB, so space snapshots by radius and keep them few. |
+| 3 | **Today's flake over your city** (4) | S | Unique and scientifically honest, and new every day. Turning a forecast profile into a weather path is easy once 1 exists. Needs location and network, so the offline app falls back to a random sky. |
+| 4 | **Journal and specimen cards** (C, first half) | S | The sharing loop: name it, pin it, send a card that regrows the flake. Mostly UI on top of seeds and paths that already exist. |
+| 5 | **Reverse the weather** (A) | M | The only idea with a daily reason to come back, and it teaches the Nakaya diagram, but the prototype felt like guessing: a humid centre decides how the rim looks, so a path can't be read slot by slot (see A). Needs a fix for that before a similarity score is worth building. |
 | 6 | **The flake plays itself** (3, second half) | S | Web Audio and the radius the GPU already reports are enough for notes pitched by radius and ring chimes. Turns watching into listening. |
 | 7 | **Songs as flakes** (3, first half) | S–M after steering | "What does this song look like as a snowflake?" is the most shareable question on the list. Analyse a song the user picks (or listen through the mic) into a weather path over the song's length: bass → temperature, loudness → supersaturation, so choruses grow branches and quiet passages grow plates. The path is plain data, so the link regrows the flake without the audio. Streaming apps can't be tapped, so it takes local files or the mic. |
 | 8 | **Morphology map** (9) | M | Makes the diagram tangible, and is beautiful as a poster. Needs many small lattices in one dispatch, which then also gives 7 and 10. |

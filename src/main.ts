@@ -42,6 +42,9 @@ import {
   summary,
   type Code,
 } from './steer';
+import { initNav } from './nav';
+import { initPuzzle, todaysPuzzle } from './puzzle';
+import { initSky } from './sky';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -67,6 +70,12 @@ async function main() {
   };
 
   const query = new URLSearchParams(location.search);
+  // ?puzzle (or ?puzzle=<n>): the Reverse-the-weather prototype (src/puzzle.ts).
+  const puzzleMode = query.has('puzzle');
+  // ?sky (with lat, lon, place, day): today's flake over a place (src/sky.ts).
+  const skyMode = !puzzleMode && query.has('sky');
+  const prototype = puzzleMode || skyMode; // the forecast or the puzzle picks the flakes, not the player
+  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : 'demo');
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
   // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>".
@@ -81,13 +90,14 @@ async function main() {
     const n = Number(nText);
     return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N, path };
   };
-  const linked = parseHash();
+  const linked = prototype ? null : parseHash();
 
   // Lattice for new flakes: ?n= overrides the Detail setting; "auto" is measured.
   const queryN = query.has('n') ? clampN(Number(query.get('n')) || REFERENCE_N) : null;
   let setting: DetailSetting = loadSetting();
   let autoN: number | null = null;
-  const newFlakeN = () => queryN ?? (setting === 'auto' ? (autoN ?? REFERENCE_N) : setting);
+  // Puzzle flakes grow at 384² unless ?n= says otherwise: a guess should take seconds.
+  const newFlakeN = () => queryN ?? (puzzleMode ? 384 : setting === 'auto' ? (autoN ?? REFERENCE_N) : setting);
 
   // WebGPU where available; WebGL2 elsewhere (or with ?gl=1). Start small when a
   // benchmark comes first: it measures per cell, at any size.
@@ -118,7 +128,7 @@ async function main() {
   let recipe: FlakeRecipe;
   let phase: Phase = 'fadeIn';
   let phaseStart = performance.now();
-  let auto = query.get('auto') !== '0';
+  let auto = !prototype && query.get('auto') !== '0';
   const sigmaOverride = query.has('sigma') ? Number(query.get('sigma')) : null;
   const ringOverride = query.has('ringw') ? Number(query.get('ringw')) : null;
   let stepsPerFrame = 64;
@@ -126,7 +136,10 @@ async function main() {
   // can arrive a frame or two late (Android, emulators) even on an idle GPU, so a
   // few may be in flight; the budget only shrinks when that queue is full.
   let inFlight = 0;
-  let paused = false; // while benchmarking
+  // While benchmarking, or growing off screen; a puzzle starts that way, and the sky until its forecast is read.
+  let paused = prototype;
+  let parked = false; // faded out with nothing to show (a sky in which no ice grew)
+  let onGrown: (() => void) | null = null; // a puzzle guess waiting for its flake
   let skipped = 0;
   let fade = 0;
   let time = 0;
@@ -143,7 +156,8 @@ async function main() {
   let handle: WeatherPoint = startPoint(randomSeed());
   // The current flake's path if it is steered; `live` while the player still sets it.
   let steer: { codes: Code[]; live: boolean } | null = null;
-  const steerState = (codes: Code[]) => ({ table: steerTable(padPath(codes)), committed: codes.length });
+  const vapourFollows = query.get('vapour') === '1'; // experiment: the path sets the reservoir's vapour too
+  const steerState = (codes: Code[]) => ({ table: steerTable(padPath(codes), vapourFollows), committed: codes.length });
   const steerRingRadii = (codes: Code[]) => steerRings(codes).map((f) => f * stopRadius);
 
   const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[]) => {
@@ -169,6 +183,7 @@ async function main() {
       engine.setRecipe(recipe, recipe.look.ringsAt.map((f) => f * stopRadius), limits);
       hud.setRecipe(recipe);
     }
+    if (puzzleMode) return; // the hash would give the answer away
     const url = `${location.pathname}${location.search}#${flakeId()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
@@ -278,12 +293,13 @@ async function main() {
     next();
   };
   document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
-  canvas.addEventListener('click', next);
+  canvas.addEventListener('click', () => !prototype && next());
   backBtn.onclick = (e) => {
     e.stopPropagation();
     if (historyIndex() > 0) history.back();
   };
   window.addEventListener('keydown', (e) => {
+    if (prototype || e.target instanceof HTMLInputElement) return;
     if (e.key === ' ' || e.key === 'n') next();
     else if (e.key === 'w') setSteering(!steering);
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
@@ -291,6 +307,7 @@ async function main() {
   });
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
   window.addEventListener('popstate', () => {
+    if (prototype) return;
     const f = parseHash();
     const samePath = (f?.path ? encodePath(f.path) : '') === (steer ? encodePath(steer.codes) : '');
     if (f === null || (f.seed === recipe.seed && f.n === engine.n && samePath && phase !== 'fadeOut')) return;
@@ -331,7 +348,7 @@ async function main() {
     }
   };
   window.addEventListener('keydown', (e) => {
-    if (e.key === 's') saveBtn.click();
+    if (e.key === 's' && !(e.target instanceof HTMLInputElement)) saveBtn.click();
   });
 
   const toastEl = document.querySelector<HTMLDivElement>('#toast')!;
@@ -450,7 +467,57 @@ async function main() {
     },
   };
 
-  if (linked) start(linked.seed, false, linked.n, linked.path);
+  if (puzzleMode) {
+    // The info line and the diagram name the weather: out of the page, not just hidden.
+    document.querySelector('#left')?.remove();
+    const num = Number(query.get('puzzle'));
+    void initPuzzle(
+      {
+        async growHidden(seed, codes) {
+          paused = true;
+          try {
+            start(seed, false, newFlakeN(), codes);
+            while (!engine.latestStats.done) await engine.frame(512, { ...view(), fade: 0 });
+            return await engine.exportPNG({ ...view(), fade: 1 }, 1024);
+          } finally {
+            phase = 'holding';
+            phaseStart = performance.now();
+            paused = false;
+          }
+        },
+        grow: (seed, codes) =>
+          new Promise<void>((resolve) => {
+            onGrown = resolve;
+            pending = { seed, n: newFlakeN(), path: codes };
+            next();
+          }),
+        snapshot: (longSide) => engine.exportPNG({ ...view(), fade: 1 }, longSide),
+      },
+      query.get('puzzle') !== '' && Number.isInteger(num) && num >= 0 ? num : todaysPuzzle(),
+    );
+  } else if (skyMode) {
+    void initSky(
+      {
+        show(seed, codes) {
+          parked = false;
+          pending = { seed, n: newFlakeN(), path: codes };
+          if (!paused) return next(); // a parked sky is already faded out: the next frame starts it
+          start(seed, false, pending.n, codes);
+          pending = null;
+          paused = false;
+          phase = 'fadeIn';
+          phaseStart = performance.now();
+        },
+        clear() {
+          if (paused) return; // nothing shown yet
+          pending = null;
+          parked = true;
+          next();
+        },
+      },
+      query,
+    );
+  } else if (linked) start(linked.seed, false, linked.n, linked.path);
   else start(randomSeed(), false);
 
   let fps = 0;
@@ -480,12 +547,14 @@ async function main() {
       if (stats.done) {
         phase = 'holding';
         phaseStart = now;
+        onGrown?.();
+        onGrown = null;
       }
     } else if (phase === 'holding') {
       if (auto && !steering && t > HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
-      if (t >= FADE_MS) {
+      if (t >= FADE_MS && !parked) {
         if (pending !== null) start(pending.seed, false, pending.n, pending.path);
         else start(randomSeed(), true);
         pending = null;

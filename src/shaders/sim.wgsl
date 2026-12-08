@@ -39,7 +39,7 @@ fn hexDist(p: vec2i) -> i32 {
   return max(max(abs(dq), abs(dr)), abs(dq + dr));
 }
 
-// Cells on (or beyond) this hex radius form a vapour reservoir held at rho.
+// Cells on (or beyond) this hex radius form a vapour reservoir held at the step's rho.
 // Only a window around the crystal is simulated, which keeps early growth fast.
 fn reservoirRadius() -> i32 {
   return min(i32(R.n / 2u) - 2, i32(C.activeR));
@@ -78,7 +78,7 @@ fn diffuseFreeze(@builtin(global_invocation_id) gid: vec3u) {
   let s = src[k];
 
   if (hexDist(p) >= reservoirRadius()) {
-    dst[k] = vec4f(0.0, 0.0, 0.0, R.rho);
+    dst[k] = vec4f(0.0, 0.0, 0.0, C.rho);
     return;
   }
   if (s.x > 0.0) {

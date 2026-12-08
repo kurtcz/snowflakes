@@ -56,12 +56,16 @@ function weatherParams(w: WeatherPoint): GrowthParams {
 export const nearestRegime = (w: WeatherPoint) =>
   Object.keys(ANCHORS).reduce((best, k) => (dist2(ANCHORS[k], w) < dist2(ANCHORS[best], w) ? k : best));
 
-/** The table the GPU reads: per bucket (beta, alpha, theta, kappa), (mu, gamma, 0, 0). */
-export function steerTable(codes: Code[]): Float32Array {
+/**
+ * The table the GPU reads: per bucket (beta, alpha, theta, kappa), (mu, gamma, rho, 0).
+ * Without `vapour` rho is 0 and the reservoir keeps the first point's vapour, as
+ * links made before vapour could follow the path expect (experiment: ?vapour=1).
+ */
+export function steerTable(codes: Code[], vapour = false): Float32Array {
   const t = new Float32Array(BUCKETS * 8);
   codes.slice(0, BUCKETS).forEach((c, i) => {
     const p = weatherParams(dequantize(c));
-    t.set([p.beta, p.alpha, p.theta, p.kappa, p.mu, p.gamma, 0, 0], i * 8);
+    t.set([p.beta, p.alpha, p.theta, p.kappa, p.mu, p.gamma, vapour ? p.rho : 0, 0], i * 8);
   });
   return t;
 }
