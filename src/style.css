@@ -1,0 +1,58 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #02040a;
+  overflow: hidden;
+  font: 12px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: #9fb3c8;
+}
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  cursor: pointer;
+}
+#hud {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 12px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+#info {
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+#controls {
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+button {
+  background: rgba(160, 190, 220, 0.08);
+  color: #cfe0f0;
+  border: 1px solid rgba(160, 190, 220, 0.25);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+button:hover {
+  background: rgba(160, 190, 220, 0.18);
+}
+#error {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  font-size: 15px;
+}

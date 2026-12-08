@@ -1,0 +1,286 @@
+import simCode from './shaders/sim.wgsl?raw';
+import heightCode from './shaders/height.wgsl?raw';
+import renderCode from './shaders/render.wgsl?raw';
+import type { GrowthParams } from './params';
+
+const MAX_STEPS_PER_FRAME = 1024;
+const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
+
+export interface ViewParams {
+  viewRadius: number;
+  massRef: number;
+  relief: number;
+  hue: number;
+  fade: number;
+  rotation: number;
+  time: number;
+}
+
+export interface Stats {
+  radius: number;
+  cells: number;
+}
+
+/** GPU snow crystal growth (Gravner–Griffeath) plus the photographic renderer. */
+export class Engine {
+  readonly n: number;
+  step = 0;
+
+  private device: GPUDevice;
+  private context: GPUCanvasContext;
+  private state: GPUBuffer[];
+  private params: GPUBuffer;
+  private stepBuf: GPUBuffer;
+  private stats: GPUBuffer;
+  private statsRead: GPUBuffer;
+  private statsPending = false;
+  private lastStats: Stats = { radius: 0, cells: 1 };
+  private diffusePipe: GPUComputePipeline;
+  private attachPipe: GPUComputePipeline;
+  private simBG: GPUBindGroup[];
+  private stepBG: GPUBindGroup;
+  private heightPipe: GPUComputePipeline;
+  private heightParams: GPUBuffer;
+  private heightBG: GPUBindGroup;
+  private renderPipe: GPURenderPipeline;
+  private viewBuf: GPUBuffer;
+  private renderBG: GPUBindGroup;
+  private rho = 0.6;
+  private generation = 0;
+  private activeR = 8;
+
+  private get origin(): number {
+    return Math.max(0, Math.floor(this.n / 2) - this.activeR - 2);
+  }
+
+  constructor(device: GPUDevice, context: GPUCanvasContext, format: GPUTextureFormat, n: number) {
+    this.device = device;
+    this.context = context;
+    this.n = n;
+    const cells = n * n;
+    const S = GPUBufferUsage;
+
+    this.state = [0, 1].map(() =>
+      device.createBuffer({ size: cells * 16, usage: S.STORAGE | S.COPY_DST | S.COPY_SRC }),
+    );
+    this.params = device.createBuffer({ size: 64, usage: S.UNIFORM | S.COPY_DST });
+    this.stepBuf = device.createBuffer({
+      size: MAX_STEPS_PER_FRAME * STEP_STRIDE,
+      usage: S.UNIFORM | S.COPY_DST,
+    });
+    this.stats = device.createBuffer({ size: 16, usage: S.STORAGE | S.COPY_SRC | S.COPY_DST });
+    this.statsRead = device.createBuffer({ size: 16, usage: S.MAP_READ | S.COPY_DST });
+
+    const simModule = device.createShaderModule({ code: simCode });
+    const simLayout0 = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+      ],
+    });
+    const simLayout1 = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 4 },
+        },
+      ],
+    });
+    const simPL = device.createPipelineLayout({ bindGroupLayouts: [simLayout0, simLayout1] });
+    this.diffusePipe = device.createComputePipeline({
+      layout: simPL,
+      compute: { module: simModule, entryPoint: 'diffuseFreeze' },
+    });
+    this.attachPipe = device.createComputePipeline({
+      layout: simPL,
+      compute: { module: simModule, entryPoint: 'attachMelt' },
+    });
+    this.simBG = [
+      [0, 1],
+      [1, 0],
+    ].map(([a, b]) =>
+      device.createBindGroup({
+        layout: simLayout0,
+        entries: [
+          { binding: 0, resource: { buffer: this.params } },
+          { binding: 1, resource: { buffer: this.state[a] } },
+          { binding: 2, resource: { buffer: this.state[b] } },
+          { binding: 3, resource: { buffer: this.stats } },
+        ],
+      }),
+    );
+    this.stepBG = device.createBindGroup({
+      layout: simLayout1,
+      entries: [{ binding: 0, resource: { buffer: this.stepBuf, size: 4 } }],
+    });
+
+    // Height texture.
+    const heightTex = device.createTexture({
+      size: [n, n],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.heightParams = device.createBuffer({ size: 16, usage: S.UNIFORM | S.COPY_DST });
+    this.heightPipe = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: heightCode }), entryPoint: 'main' },
+    });
+    this.heightBG = device.createBindGroup({
+      layout: this.heightPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.heightParams } },
+        { binding: 1, resource: { buffer: this.state[0] } },
+        { binding: 2, resource: heightTex.createView() },
+      ],
+    });
+
+    // Renderer.
+    const renderModule = device.createShaderModule({ code: renderCode });
+    this.renderPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: renderModule, entryPoint: 'vs' },
+      fragment: { module: renderModule, entryPoint: 'fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-list' },
+    });
+    this.viewBuf = device.createBuffer({ size: 48, usage: S.UNIFORM | S.COPY_DST });
+    this.renderBG = device.createBindGroup({
+      layout: this.renderPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 1, resource: heightTex.createView() },
+      ],
+    });
+  }
+
+  /** Radius (in cells) at which the vapour reservoir starts. */
+  get maxRadius(): number {
+    return Math.floor(this.n / 2) - 2;
+  }
+
+  reset(rho: number): void {
+    const { n } = this;
+    this.rho = rho;
+    const data = new Float32Array(n * n * 4);
+    for (let i = 0; i < n * n; i++) data[i * 4 + 3] = rho;
+    const c = Math.floor(n / 2);
+    const k = (c * n + c) * 4;
+    data.set([1, 1, 0, 0], k);
+    this.device.queue.writeBuffer(this.state[0], 0, data);
+    this.device.queue.writeBuffer(this.stats, 0, new Uint32Array([0, 1, 0, 0]));
+    this.step = 0;
+    this.lastStats = { radius: 0, cells: 1 };
+    this.generation++;
+  }
+
+  /** activeR: radius of the simulated window (vapour reservoir beyond it). */
+  setParams(p: GrowthParams, seed: number, activeR: number, limitR: number): void {
+    this.activeR = Math.max(8, Math.min(this.maxRadius, Math.floor(activeR)));
+    const buf = new ArrayBuffer(64);
+    new Uint32Array(buf, 0, 4).set([this.n, seed >>> 0, this.origin, this.activeR]);
+    new Float32Array(buf, 16, 8).set([p.rho, p.beta, p.alpha, p.theta, p.kappa, p.mu, p.gamma, p.sigma]);
+    new Uint32Array(buf, 48, 1).set([Math.min(limitR, this.maxRadius - 2)]);
+    this.device.queue.writeBuffer(this.params, 0, buf);
+  }
+
+  /** Encode `count` model steps. */
+  simulate(encoder: GPUCommandEncoder, count: number): void {
+    count = Math.min(count, MAX_STEPS_PER_FRAME);
+    if (count <= 0) return;
+    const steps = new Uint32Array((count * STEP_STRIDE) / 4);
+    for (let i = 0; i < count; i++) steps[(i * STEP_STRIDE) / 4] = this.step + i;
+    this.device.queue.writeBuffer(this.stepBuf, 0, steps);
+
+    const wg = Math.ceil(Math.min(this.n - this.origin, 2 * this.activeR + 5) / 16);
+    const pass = encoder.beginComputePass();
+    for (let i = 0; i < count; i++) {
+      pass.setBindGroup(1, this.stepBG, [i * STEP_STRIDE]);
+      pass.setPipeline(this.diffusePipe);
+      pass.setBindGroup(0, this.simBG[0]);
+      pass.dispatchWorkgroups(wg, wg);
+      pass.setPipeline(this.attachPipe);
+      pass.setBindGroup(0, this.simBG[1]);
+      pass.dispatchWorkgroups(wg, wg);
+    }
+    pass.end();
+    this.step += count;
+  }
+
+  render(encoder: GPUCommandEncoder, v: ViewParams): void {
+    const canvas = this.context.canvas as HTMLCanvasElement;
+    const hp = new ArrayBuffer(16);
+    new Uint32Array(hp, 0, 2).set([this.n, this.step]);
+    new Float32Array(hp, 8, 1).set([this.rho]);
+    this.device.queue.writeBuffer(this.heightParams, 0, hp);
+    this.device.queue.writeBuffer(
+      this.viewBuf,
+      0,
+      new Float32Array([
+        canvas.width, canvas.height, this.n, v.viewRadius,
+        v.massRef, v.relief, v.hue, v.fade,
+        v.rotation, v.time, 0, 0,
+      ]),
+    );
+
+    const wg = Math.ceil(this.n / 16);
+    const cp = encoder.beginComputePass();
+    cp.setPipeline(this.heightPipe);
+    cp.setBindGroup(0, this.heightBG);
+    cp.dispatchWorkgroups(wg, wg);
+    cp.end();
+
+    const rp = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.context.getCurrentTexture().createView(),
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: [0, 0, 0, 1],
+        },
+      ],
+    });
+    rp.setPipeline(this.renderPipe);
+    rp.setBindGroup(0, this.renderBG);
+    rp.draw(3);
+    rp.end();
+  }
+
+  /** Debug: read the current state buffer (attach, b, c, d per cell). */
+  async readState(): Promise<Float32Array> {
+    const size = this.n * this.n * 16;
+    const tmp = this.device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.state[0], 0, tmp, 0, size);
+    this.device.queue.submit([enc.finish()]);
+    await tmp.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(tmp.getMappedRange().slice(0));
+    tmp.destroy();
+    return out;
+  }
+
+  get latestStats(): Stats {
+    return this.lastStats;
+  }
+
+  /** Queue an async read of growth stats; returns the latest known values. */
+  pollStats(encoder: GPUCommandEncoder): Stats {
+    if (!this.statsPending) {
+      encoder.copyBufferToBuffer(this.stats, 0, this.statsRead, 0, 16);
+    }
+    return this.lastStats;
+  }
+
+  afterSubmit(): void {
+    if (this.statsPending) return;
+    this.statsPending = true;
+    const gen = this.generation;
+    this.statsRead.mapAsync(GPUMapMode.READ).then(() => {
+      const u = new Uint32Array(this.statsRead.getMappedRange().slice(0));
+      this.statsRead.unmap();
+      if (gen === this.generation) this.lastStats = { radius: u[0], cells: u[1] };
+      this.statsPending = false;
+    });
+  }
+}
