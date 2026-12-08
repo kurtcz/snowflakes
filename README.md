@@ -126,8 +126,8 @@ Platform notes:
 ## Working titles
 
 Ranked by preference. ♥ marks the owner's favourites; ✦ marks suggestions added to the original list.
-The favourites were checked on the app stores (see below); nothing has been
-checked against domains or trademarks yet.
+The favourites were checked on the app stores, Steam and domains (see below);
+nothing has been checked against trademarks yet.
 
 A general caution: in English slang "flake" means an unreliable person, and
 "flaky" means unreliable software. Names that put "flake" up front carry a
@@ -156,18 +156,43 @@ little of that.
 | 19 | **Flake It!** | "Make it", but also "fake it", the opposite of grown, real flakes. |
 | 20 | **Flake-a-Doodle** | Cock-a-doodle-doo, doodling: childish scribbles, against the realism. |
 
-### Favourites on the app stores
+### Favourites on the stores
 
 Searched on 2026-12-08: the App Store (US and CZ, through the iTunes Search
-API) and Google Play (US). "Free" means no app with that name, or one close to
+API), Google Play (US) and Steam (US store search). "Free" means no app with that name, or one close to
 it, came up. It does not rule out a trademark or an unlisted app.
 
-| Name | App Store | Google Play | Notes |
-|------|-----------|-------------|-------|
-| **Flakeidoscope** | free | free | |
-| **Sixfold** | taken | taken | About 8 games: an exact "Sixfold" (Lumen Services), "Sixfold: Daily Puzzles", "Sixfold Klondike", "Sixfold Atelier" and others |
-| **Nakaya** | free | free | Only developers with that surname. Nakaya is also a well-known Japanese fountain-pen brand. |
-| **Flakefinity** | free | free | |
-| **Snowflakery** | free | free | Search falls back to "Snowflake" (the data company's apps, wallpapers) |
-| **Hexflake** | free | free | "Hexaflake" is also a known fractal (a hexagonal Koch-like snowflake) |
-| **FlakeForge** | free | free | Searches drift to "Forge" games and FlashForge 3D printers |
+| Name | App Store | Google Play | Steam | Notes |
+|------|-----------|-------------|-------|-------|
+| **Flakeidoscope** | free | free | free | |
+| **Sixfold** | taken | taken | free¹ | About 8 games: an exact "Sixfold" (Lumen Services), "Sixfold: Daily Puzzles", "Sixfold Klondike", "Sixfold Atelier" and others |
+| **Nakaya** | free | free | free | Only developers with that surname. Nakaya is also a well-known Japanese fountain-pen brand. |
+| **Flakefinity** | free | free | free | |
+| **Snowflakery** | free | free | free | Search falls back to "Snowflake" (the data company's apps, wallpapers) |
+| **Hexflake** | free | free | free | "Hexaflake" is also a known fractal (a hexagonal Koch-like snowflake) |
+| **FlakeForge** | free | free | free | Searches drift to "Forge" games and FlashForge 3D printers |
+
+¹ Only a Pathfinder adventure DLC subtitled "The Sixfold Trial".
+
+### Favourites' domains
+
+Checked on 2026-12-08 against the registries (whois for .com, .net, .org, .io
+and .cz; Google's RDAP for .app). The other favourites are free on the stores;
+Sixfold is left out. Free domains may still carry premium pricing at some
+registrars.
+
+| Name | .com | .app | .net | .org | .io | .cz |
+|------|------|------|------|------|-----|-----|
+| **Flakeidoscope** | free | free | free | free | free | free |
+| **Flakefinity** | free | free | free | free | free | free |
+| **Snowflakery** | taken² | free | free | free | free | free |
+| **FlakeForge** | taken | free | free | free | free | free |
+| **Hexflake** | taken³ | free | taken | taken | free | free |
+| **Nakaya** | taken⁴ | taken | taken | taken | free | free |
+
+² Registered 2026-05-16; serves an empty page.
+³ Registered 2025-11-20; a "Coming Soon" page.
+⁴ Parked, apparently for sale.
+
+**Flakeidoscope** and **Flakefinity** are free everywhere checked: both app
+stores, Steam, and every domain above.
