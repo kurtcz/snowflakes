@@ -23,7 +23,8 @@ function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, 
 }
 
 const degrees = (t: number) => `${String(Math.round(t)).replace('-', '\u2212')}\u202f°C`;
-const humidity = (s: number) => `${Math.round(s * 100)}\u202f%`;
+// Vapour beyond ice saturation, in g/m³ (the diagram's own units).
+const humidity = (s: number) => `${(s * S_FULL).toFixed(2)}\u202fg/m³`;
 
 const describeWeather = (w: WeatherPoint) =>
   `${ANCHORS[nearestRegime(w)].label} · ${degrees(w.t)} · humidity ${humidity(w.s)}`;
@@ -56,16 +57,16 @@ export class WeatherHud {
       label.textContent = `${t}°`.replace('-', '−');
       this.svg.appendChild(label);
     }
-    // Vertical axis: the diagram's vapour scale, from dry air to the top of
-    // Nakaya's chart (a relative scale, not a weather report's humidity).
-    for (const v of [0.25, 0.5, 0.75]) {
-      this.svg.appendChild(el('line', { x1: PAD.l, x2: W - PAD.r, y1: y(v), y2: y(v), class: 'grid' }));
+    // Vertical axis: vapour beyond ice saturation, in g/m³ as on Nakaya's and
+    // Libbrecht's charts (not a weather report's relative humidity).
+    for (const g of [0.1, 0.2, 0.3]) {
+      this.svg.appendChild(el('line', { x1: PAD.l, x2: W - PAD.r, y1: y(g / S_FULL), y2: y(g / S_FULL), class: 'grid' }));
     }
     const mid = (PAD.t + H - PAD.b) / 2;
     const axis = el('text', { x: 0, y: 0, class: 'axis', transform: `translate(${PAD.l - 4} ${mid}) rotate(-90)` });
-    axis.textContent = 'humidity % →';
+    axis.textContent = 'humidity g/m³ →';
     axis.appendChild(el('title', {})).textContent =
-      `Water vapour in the air beyond ice saturation, from none (0 %) to the top of the diagram (100 %, about ${S_FULL} g/m³)`;
+      `Water vapour in the air beyond ice saturation, from none to ${S_FULL} g/m³ at the top; grid lines every 0.1 g/m³`;
     this.svg.appendChild(axis);
     // Water saturation: where clouds sit. Above it the air holds more vapour
     // than liquid water would allow, which happens in the lab, rarely in a sky.
