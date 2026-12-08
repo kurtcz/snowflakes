@@ -71,7 +71,9 @@ const PUBLIC_URL: string | undefined = import.meta.env.VITE_PUBLIC_URL;
 async function main() {
   await initPlatform();
   const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
-  const info = document.querySelector<HTMLDivElement>('#info')!;
+  const infoFlake = document.querySelector<HTMLDivElement>('#info-flake')!;
+  const infoId = document.querySelector<HTMLButtonElement>('#info-id')!;
+  const infoStats = document.querySelector<HTMLSpanElement>('#info-stats')!;
   const fail = (msg: string) => {
     document.querySelector<HTMLDivElement>('#error')!.textContent = msg;
   };
@@ -640,8 +642,20 @@ async function main() {
     steer
       ? `Steered${steer.live ? ' (live)' : ''}: ${summary(steer.codes).map((r) => regimeLabel(r.regime)).join(' → ')}`
       : recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
-  // The info line abbreviates a steered flake's path.
-  const shortId = () => (steer ? flakeId().replace(/~[\w-]+/, '~…') : flakeId());
+  // The info line leaves out a steered flake's path (the line above it names the weather).
+  const shortId = () => flakeId().replace(/~[\w-]+/, '');
+
+  // The ID on the info line copies the flake's link (which regrows it).
+  infoId.onclick = async (e) => {
+    e.stopPropagation();
+    const url = shareLink(flakeId());
+    try {
+      await copyText(url || `#${flakeId()}`);
+      toast(url ? 'Link copied' : 'Flake ID copied');
+    } catch {
+      toast(native ? 'Copying is not available here' : 'Copy the link from the address bar');
+    }
+  };
 
   // The journal: pinned flakes with names, and their specimen cards (src/journal.ts).
   // The whole flake, whatever the growth bar shows.
@@ -791,6 +805,7 @@ async function main() {
   if (puzzleMode) {
     // The info line and the diagram name the weather: out of the page, not just hidden.
     document.querySelector('#left')?.remove();
+    document.querySelector('#info')?.remove();
     const num = Number(query.get('puzzle'));
     void initPuzzle(
       {
@@ -964,8 +979,11 @@ async function main() {
       );
     showTimeline(stats);
     syncJournal();
-    info.textContent =
-      `#${shortId()} · ${describeFlake()} · ` +
+    infoFlake.textContent = describeFlake();
+    const id = `#${shortId()}`;
+    if (infoId.textContent !== id) infoId.textContent = id;
+    infoStats.textContent =
+      ' · ' +
       (until
         ? `rewound to step ${until.toLocaleString()} of ${stats.grown.toLocaleString()} · r ${untilR}/${stopRadius} · `
         : `step ${stats.grown.toLocaleString()} · r ${stats.radius}/${stopRadius} · `) +

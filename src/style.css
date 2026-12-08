@@ -21,9 +21,10 @@ html, body {
   bottom: 0;
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 12px;
-  padding: 12px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  gap: 10px 12px;
+  padding: 12px max(14px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   pointer-events: none;
 }
 #left {
@@ -143,6 +144,7 @@ button[aria-pressed='true'] {
 @media (max-width: 560px) {
   #hud {
     flex-direction: column;
+    flex-wrap: nowrap; /* one column: wrapping would size it to the widest row */
     align-items: stretch;
   }
   #controls {
@@ -245,9 +247,58 @@ body.puzzle #rewind,
 body.sky #rewind {
   display: none;
 }
+/* The bottom line, under everything else on its own two lines: the flake's
+   weather path, then the engine's numbers. Always two lines tall, so the
+   buttons above never move. */
 #info {
+  flex: 0 0 100%;
+  order: 3;
+  min-width: 0;
   opacity: 0.55;
   font-variant-numeric: tabular-nums;
+}
+#info > div {
+  height: 1.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#info-debug {
+  opacity: 0.75;
+}
+/* Wide screens: the two lines go to the top right, opposite the tabs (which
+   end about 480px in), and stay clear of a panel docked on the right; where
+   there isn't room beside the tabs they stay at the bottom. */
+@media (min-width: 900px) {
+  body:not(.sky):not(.journal-open) #info {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    right: max(14px, env(safe-area-inset-right));
+    max-width: min(520px, calc(100vw - 520px));
+    text-align: right;
+  }
+}
+@media (min-width: 1260px) {
+  body.sky #info,
+  body.journal-open #info {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    right: 370px;
+    max-width: min(520px, calc(100vw - 890px));
+    text-align: right;
+  }
+}
+/* The flake ID: plain text that copies the flake's link. */
+#info-id {
+  all: unset;
+  pointer-events: auto;
+  cursor: copy;
+}
+#info-id:hover,
+#info-id:focus-visible {
+  color: #cfe0f0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 #controls {
   display: flex;
@@ -514,6 +565,31 @@ body.puzzle #view {
 #modes [aria-current] {
   background: rgba(160, 190, 220, 0.2);
   color: #eaf4ff;
+}
+#modes .short {
+  display: none;
+}
+/* Phones: short labels, so the row fits; it scrolls rather than leaks if it still doesn't. */
+@media (max-width: 560px) {
+  #modes {
+    max-width: calc(100vw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)) - 8px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #modes::-webkit-scrollbar {
+    display: none;
+  }
+  #modes .full {
+    /* Hidden from sight, still read out. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #modes .short {
+    display: inline;
+  }
 }
 #modes .soon {
   opacity: 0.45;
