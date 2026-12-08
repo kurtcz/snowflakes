@@ -1,5 +1,5 @@
 import './style.css';
-import { Engine } from './engine';
+import { Engine, type ViewParams } from './engine';
 import {
   paramsAt,
   randomSeed,
@@ -43,17 +43,22 @@ async function main() {
   let phaseStart = performance.now();
   let auto = query.get('auto') !== '0';
   const sigmaOverride = query.has('sigma') ? Number(query.get('sigma')) : null;
+  const ringOverride = query.has('ringw') ? Number(query.get('ringw')) : null;
   let stepsPerFrame = 64;
   let gpuBusy = false;
   let skipped = 0;
   let lastRadius = 0;
   let lastGrowthStep = 0;
+  let rings: number[] = [];
+  let fade = 0;
+  let time = 0;
 
   const start = (seed: number) => {
     recipe = recipeFromSeed(seed);
     engine.reset(recipe.stages[0].params.rho);
     lastRadius = 0;
     lastGrowthStep = 0;
+    rings = recipe.look.ringsAt.map(() => 0);
     history.replaceState(null, '', `${location.pathname}${location.search}#${seedToString(seed)}`);
   };
 
@@ -91,15 +96,57 @@ async function main() {
 
   const grow = (encoder: GPUCommandEncoder, count: number) => {
     const r = engine.latestStats.radius;
+    // Remember when the front passed each ring radius: that iso-step becomes a ridge.
+    recipe.look.ringsAt.forEach((f, i) => {
+      if (!rings[i] && r >= f * stopRadius) rings[i] = engine.step;
+    });
     const gp = paramsAt(recipe, Math.min(1, r / stopRadius));
     if (sigmaOverride !== null) gp.sigma = sigmaOverride;
     engine.setParams(gp, recipe.seed, r * 1.4 + 40, stopRadius);
     engine.simulate(encoder, count);
   };
 
+  const view = (): ViewParams => ({
+    viewRadius: stopRadius * 1.08,
+    massRef: 2.2,
+    relief: 2.0,
+    hue: recipe.hue,
+    fade: fade * fade * (3 - 2 * fade),
+    rotation: recipe.rotation,
+    time,
+    seed: recipe.seed,
+    look: ringOverride === null ? recipe.look : { ...recipe.look, ringW: ringOverride },
+    rings: rings.filter((s) => s > 0),
+  });
+
+  const saveBtn = document.querySelector<HTMLButtonElement>('#save')!;
+  saveBtn.onclick = async (e) => {
+    e.stopPropagation();
+    saveBtn.disabled = true;
+    try {
+      const blob = await engine.exportPNG({ ...view(), fade: 1 });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `snowflake-${seedToString(recipe.seed)}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (err) {
+      fail(`Export failed: ${err}`);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 's') saveBtn.click();
+  });
+
   // Debug hook: fast-forward growth independent of the display refresh.
   (window as unknown as { snow: unknown }).snow = {
     engine,
+    get rings() {
+      return rings;
+    },
+    exportPNG: (longSide?: number) => engine.exportPNG({ ...view(), fade: 1 }, longSide),
     async fastForward(ms: number) {
       const t0 = performance.now();
       while (performance.now() - t0 < ms && engine.latestStats.radius < stopRadius) {
@@ -131,7 +178,8 @@ async function main() {
       lastGrowthStep = engine.step;
     }
 
-    let fade = 1;
+    fade = 1;
+    time = (now % 10000) / 1000;
     const t = now - phaseStart;
     if (phase === 'growing') {
       const done =
@@ -171,15 +219,7 @@ async function main() {
       grow(encoder, stepsPerFrame);
     }
     engine.pollStats(encoder);
-    engine.render(encoder, {
-      viewRadius: stopRadius * 1.08,
-      massRef: 2.2,
-      relief: 2.0,
-      hue: recipe.hue,
-      fade: fade * fade * (3 - 2 * fade),
-      rotation: recipe.rotation,
-      time: (now % 10000) / 1000,
-    });
+    engine.render(encoder, view());
     device.queue.submit([encoder.finish()]);
     engine.afterSubmit();
     gpuBusy = true;

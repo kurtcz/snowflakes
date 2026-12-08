@@ -1,10 +1,13 @@
 import simCode from './shaders/sim.wgsl?raw';
 import heightCode from './shaders/height.wgsl?raw';
-import renderCode from './shaders/render.wgsl?raw';
-import type { GrowthParams } from './params';
+import shadeCode from './shaders/shade.wgsl?raw';
+import postCode from './shaders/post.wgsl?raw';
+import type { GrowthParams, Look } from './params';
 
 const MAX_STEPS_PER_FRAME = 1024;
 const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
+
+const SCENE_FORMAT: GPUTextureFormat = 'rgba16float';
 
 export interface ViewParams {
   viewRadius: number;
@@ -14,6 +17,23 @@ export interface ViewParams {
   fade: number;
   rotation: number;
   time: number;
+  seed: number;
+  look: Look;
+  rings: number[]; // attach steps of the growth rings formed so far
+}
+
+interface Target {
+  view: GPUTextureView;
+  width: number;
+  height: number;
+  format: GPUTextureFormat;
+}
+
+interface SceneTarget {
+  tex: GPUTexture;
+  width: number;
+  height: number;
+  postBG: GPUBindGroup;
 }
 
 export interface Stats {
@@ -42,9 +62,16 @@ export class Engine {
   private heightPipe: GPUComputePipeline;
   private heightParams: GPUBuffer;
   private heightBG: GPUBindGroup;
-  private renderPipe: GPURenderPipeline;
-  private viewBuf: GPUBuffer;
-  private renderBG: GPUBindGroup;
+  private shadePipe: GPURenderPipeline;
+  private shadeBuf: GPUBuffer;
+  private shadeBG: GPUBindGroup;
+  private postModule: GPUShaderModule;
+  private postPipes = new Map<GPUTextureFormat, GPURenderPipeline>();
+  private postLayout: GPUBindGroupLayout;
+  private postBuf: GPUBuffer;
+  private sampler: GPUSampler;
+  private screenScene: SceneTarget | null = null;
+  private format: GPUTextureFormat;
   private rho = 0.6;
   private generation = 0;
   private activeR = 8;
@@ -56,6 +83,7 @@ export class Engine {
   constructor(device: GPUDevice, context: GPUCanvasContext, format: GPUTextureFormat, n: number) {
     this.device = device;
     this.context = context;
+    this.format = format;
     this.n = n;
     const cells = n * n;
     const S = GPUBufferUsage;
@@ -120,7 +148,7 @@ export class Engine {
     // Height texture.
     const heightTex = device.createTexture({
       size: [n, n],
-      format: 'rgba16float',
+      format: 'rgba32float',
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
     });
     this.heightParams = device.createBuffer({ size: 16, usage: S.UNIFORM | S.COPY_DST });
@@ -137,22 +165,70 @@ export class Engine {
       ],
     });
 
-    // Renderer.
-    const renderModule = device.createShaderModule({ code: renderCode });
-    this.renderPipe = device.createRenderPipeline({
+    // Shading pass: crystal + backlight to an HDR scene texture.
+    const shadeModule = device.createShaderModule({ code: shadeCode });
+    this.shadePipe = device.createRenderPipeline({
       layout: 'auto',
-      vertex: { module: renderModule, entryPoint: 'vs' },
-      fragment: { module: renderModule, entryPoint: 'fs', targets: [{ format }] },
+      vertex: { module: shadeModule, entryPoint: 'vs' },
+      fragment: { module: shadeModule, entryPoint: 'fs', targets: [{ format: SCENE_FORMAT }] },
       primitive: { topology: 'triangle-list' },
     });
-    this.viewBuf = device.createBuffer({ size: 48, usage: S.UNIFORM | S.COPY_DST });
-    this.renderBG = device.createBindGroup({
-      layout: this.renderPipe.getBindGroupLayout(0),
+    this.shadeBuf = device.createBuffer({ size: 64, usage: S.UNIFORM | S.COPY_DST });
+    this.shadeBG = device.createBindGroup({
+      layout: this.shadePipe.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 0, resource: { buffer: this.shadeBuf } },
         { binding: 1, resource: heightTex.createView() },
       ],
     });
+
+    // Post pass: lens + film to the output format.
+    this.postModule = device.createShaderModule({ code: postCode });
+    this.postLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ],
+    });
+    this.postBuf = device.createBuffer({ size: 48, usage: S.UNIFORM | S.COPY_DST });
+    this.sampler = device.createSampler({
+      magFilter: 'linear',
+      minFilter: 'linear',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+    });
+  }
+
+  private postPipe(format: GPUTextureFormat): GPURenderPipeline {
+    let pipe = this.postPipes.get(format);
+    if (!pipe) {
+      pipe = this.device.createRenderPipeline({
+        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.postLayout] }),
+        vertex: { module: this.postModule, entryPoint: 'vs' },
+        fragment: { module: this.postModule, entryPoint: 'fs', targets: [{ format }] },
+        primitive: { topology: 'triangle-list' },
+      });
+      this.postPipes.set(format, pipe);
+    }
+    return pipe;
+  }
+
+  private makeScene(width: number, height: number): SceneTarget {
+    const tex = this.device.createTexture({
+      size: [width, height],
+      format: SCENE_FORMAT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const postBG = this.device.createBindGroup({
+      layout: this.postLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.postBuf } },
+        { binding: 1, resource: tex.createView() },
+        { binding: 2, resource: this.sampler },
+      ],
+    });
+    return { tex, width, height, postBG };
   }
 
   /** Radius (in cells) at which the vapour reservoir starts. */
@@ -208,19 +284,45 @@ export class Engine {
     this.step += count;
   }
 
+  /** Draw the current crystal to the canvas. */
   render(encoder: GPUCommandEncoder, v: ViewParams): void {
     const canvas = this.context.canvas as HTMLCanvasElement;
+    const { width, height } = canvas;
+    let scene = this.screenScene;
+    if (!scene || scene.width !== width || scene.height !== height) {
+      scene?.tex.destroy();
+      scene = this.screenScene = this.makeScene(width, height);
+    }
+    const target = { view: this.context.getCurrentTexture().createView(), width, height, format: this.format };
+    this.encodeFrame(encoder, v, scene, target);
+  }
+
+  private encodeFrame(encoder: GPUCommandEncoder, v: ViewParams, scene: SceneTarget, target: Target): void {
+    const { width, height } = target;
     const hp = new ArrayBuffer(16);
     new Uint32Array(hp, 0, 2).set([this.n, this.step]);
     new Float32Array(hp, 8, 1).set([this.rho]);
     this.device.queue.writeBuffer(this.heightParams, 0, hp);
+
+    const L = v.look;
+    const rings = [0, 1, 2, 3].map((i) => v.rings[i] ?? 0);
     this.device.queue.writeBuffer(
-      this.viewBuf,
+      this.shadeBuf,
       0,
       new Float32Array([
-        canvas.width, canvas.height, this.n, v.viewRadius,
-        v.massRef, v.relief, v.hue, v.fade,
-        v.rotation, v.time, 0, 0,
+        width, height, this.n, v.viewRadius,
+        v.massRef, v.relief, v.hue, v.rotation,
+        v.seed % 65536, L.film, L.bokeh, L.ringW,
+        ...rings,
+      ]),
+    );
+    this.device.queue.writeBuffer(
+      this.postBuf,
+      0,
+      new Float32Array([
+        width, height, L.dof, v.fade,
+        Math.cos(L.tilt), Math.sin(L.tilt), L.focus, v.time,
+        0.012, 0.35, 0, 0,
       ]),
     );
 
@@ -231,20 +333,65 @@ export class Engine {
     cp.dispatchWorkgroups(wg, wg);
     cp.end();
 
-    const rp = encoder.beginRenderPass({
+    const sp = encoder.beginRenderPass({
       colorAttachments: [
-        {
-          view: this.context.getCurrentTexture().createView(),
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: [0, 0, 0, 1],
-        },
+        { view: scene.tex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] },
       ],
     });
-    rp.setPipeline(this.renderPipe);
-    rp.setBindGroup(0, this.renderBG);
-    rp.draw(3);
-    rp.end();
+    sp.setPipeline(this.shadePipe);
+    sp.setBindGroup(0, this.shadeBG);
+    sp.draw(3);
+    sp.end();
+
+    const pp = encoder.beginRenderPass({
+      colorAttachments: [{ view: target.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+    });
+    pp.setPipeline(this.postPipe(target.format));
+    pp.setBindGroup(0, scene.postBG);
+    pp.draw(3);
+    pp.end();
+  }
+
+  /** Render the current crystal off-screen at high resolution and encode a PNG. */
+  async exportPNG(v: ViewParams, longSide = 4096): Promise<Blob> {
+    const canvas = this.context.canvas as HTMLCanvasElement;
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const maxDim = this.device.limits.maxTextureDimension2D;
+    const long = Math.min(longSide, maxDim);
+    const width = Math.round(aspect >= 1 ? long : long * aspect);
+    const height = Math.round(aspect >= 1 ? long / aspect : long);
+
+    const scene = this.makeScene(width, height);
+    const format: GPUTextureFormat = 'rgba8unorm';
+    const out = this.device.createTexture({
+      size: [width, height],
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+    const buf = this.device.createBuffer({
+      size: bytesPerRow * height,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+
+    const enc = this.device.createCommandEncoder();
+    this.encodeFrame(enc, v, scene, { view: out.createView(), width, height, format });
+    enc.copyTextureToBuffer({ texture: out }, { buffer: buf, bytesPerRow }, [width, height]);
+    this.device.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const src = new Uint8Array(buf.getMappedRange());
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      pixels.set(src.subarray(y * bytesPerRow, y * bytesPerRow + width * 4), y * width * 4);
+    }
+    buf.unmap();
+    buf.destroy();
+    out.destroy();
+    scene.tex.destroy();
+
+    const oc = new OffscreenCanvas(width, height);
+    oc.getContext('2d')!.putImageData(new ImageData(pixels, width, height), 0, 0);
+    return oc.convertToBlob({ type: 'image/png' });
   }
 
   /** Debug: read the current state buffer (attach, b, c, d per cell). */

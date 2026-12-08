@@ -1,6 +1,6 @@
-// Converts the simulation state into a filterable texture for rendering.
+// Converts the simulation state into a texture for rendering.
 //   r = crystal mass (thickness proxy), lightly smoothed over the hex neighbourhood
-//   g = relative attachment time (0 = centre/oldest, 1 = newest)
+//   g = attachment step (0 = not crystal); drives growth-ring ridges
 //   b = vapour density relative to rho
 //   a = crystal coverage (0..1), smoothed for anti-aliased edges
 
@@ -13,7 +13,7 @@ struct HeightParams {
 
 @group(0) @binding(0) var<uniform> H: HeightParams;
 @group(0) @binding(1) var<storage, read> state: array<vec4f>;
-@group(0) @binding(2) var out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(2) var out: texture_storage_2d<rgba32float, write>;
 
 const NB = array<vec2i, 6>(
   vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1), vec2i(1, -1), vec2i(-1, 1)
@@ -37,14 +37,19 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   var m = mass(s) * 2.0;
   var cov = select(0.0, 1.0, s.x > 0.0) * 2.0;
+  var stepSum = 0.0;
   for (var i = 0; i < 6; i++) {
     let t = cell(p + NB[i]);
     m += mass(t);
     cov += select(0.0, 1.0, t.x > 0.0);
+    stepSum += select(0.0, t.x, t.x > 0.0);
   }
   m /= 8.0;
   cov /= 8.0;
 
-  let age = select(1.0, s.x / max(f32(H.step), 1.0), s.x > 0.0);
+  // Outside the crystal, borrow the neighbours' step so interpolation across the
+  // edge does not sweep through every ring value.
+  let nbCount = round(cov * 8.0) - select(0.0, 2.0, s.x > 0.0);
+  let age = select(stepSum / max(nbCount, 1.0), s.x, s.x > 0.0);
   textureStore(out, p, vec4f(m, age, s.w / max(H.rho, 1e-4), cov));
 }

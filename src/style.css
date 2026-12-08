@@ -48,6 +48,10 @@ button {
 button:hover {
   background: rgba(160, 190, 220, 0.18);
 }
+button:disabled {
+  opacity: 0.45;
+  cursor: progress;
+}
 #error {
   position: fixed;
   inset: 0;

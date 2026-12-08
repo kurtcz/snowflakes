@@ -24,6 +24,18 @@ export interface FlakeRecipe {
   hue: number;
   rotation: number;
   regimes: string[];
+  look: Look;
+}
+
+/** Photographic choices that vary per flake (do not affect growth). */
+export interface Look {
+  film: number; // thin-film tint strength
+  dof: number; // depth-of-field blur per unit distance from focus (0 = all sharp)
+  tilt: number; // angle of the focal-plane tilt
+  focus: number; // offset of the sharp band
+  bokeh: number; // strength of defocused background highlights
+  ringW: number; // height of growth-ring ridges
+  ringsAt: number[]; // radius fractions where a growth ring forms (max 4)
 }
 
 // Regimes after Gravner & Griffeath (2008) and common re-implementations.
@@ -85,14 +97,25 @@ export function recipeFromSeed(seed: number): FlakeRecipe {
   const sigma = rand() < 0.4 ? 0 : Math.exp(Math.log(1e-6) + rand() * Math.log(30)); // 1e-6 … 3e-5
   for (const s of stages) s.params.sigma = sigma;
 
-  return {
-    seed,
-    stages,
-    // Mostly cool blue backlight; sometimes the warm amber of darkfield photos.
-    hue: rand() < 0.25 ? Math.PI + (rand() * 2 - 1) * 0.25 : (rand() * 2 - 1) * 0.35,
-    rotation: rand() * Math.PI * 2,
-    regimes,
+  // Mostly cool blue backlight; sometimes the warm amber of darkfield photos.
+  const hue = rand() < 0.25 ? Math.PI + (rand() * 2 - 1) * 0.25 : (rand() * 2 - 1) * 0.35;
+  const rotation = rand() * Math.PI * 2;
+
+  // Drawn after the growth parameters so adding looks never changes a seed's shape.
+  const ringsAt = stages.slice(0, -1).map((s) => s.until);
+  const extra = Math.floor(rand() * 3); // brief humidity pulses
+  for (let i = 0; i < extra; i++) ringsAt.push(0.15 + rand() * 0.75);
+  const look: Look = {
+    film: rand() < 0.3 ? 0 : 0.03 + rand() * 0.1,
+    dof: rand() < 0.35 ? 0 : 0.001 + rand() * 0.003,
+    tilt: rand() * Math.PI * 2,
+    focus: (rand() * 2 - 1) * 0.25,
+    bokeh: rand() < 0.3 ? 0 : 0.4 + rand() * 1.2,
+    ringW: 0.3 + rand() * 0.6,
+    ringsAt: ringsAt.sort((a, b) => a - b).slice(0, 4),
   };
+
+  return { seed, stages, hue, rotation, regimes, look };
 }
 
 const KEYS: (keyof GrowthParams)[] = ['rho', 'beta', 'alpha', 'theta', 'kappa', 'mu', 'gamma', 'sigma'];

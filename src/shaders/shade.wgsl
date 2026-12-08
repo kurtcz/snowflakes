@@ -1,5 +1,6 @@
-// Photographic rendering of the crystal as a thin plate of ice, back-lit in the
+// Photographic shading of the crystal as a thin plate of ice, back-lit in the
 // style of snowflake macro photography (coloured, Rheinberg-like illumination).
+// Writes linear HDR; post.wgsl adds depth of field, bloom, grain and tone mapping.
 
 struct View {
   res: vec2f,
@@ -8,11 +9,12 @@ struct View {
   massRef: f32,
   relief: f32,
   hue: f32,
-  fade: f32,
   rot: f32,
-  time: f32,
-  _p0: f32,
-  _p1: f32,
+  seed: f32,
+  film: f32,     // thin-film interference strength
+  bokeh: f32,    // out-of-focus highlight strength
+  ringW: f32,    // growth ridge height
+  rings: vec4f,  // attach steps of growth transitions (0 = unused)
 };
 
 @group(0) @binding(0) var<uniform> V: View;
@@ -51,10 +53,26 @@ fn sampleFlake(p: vec2f) -> vec4f {
     + texel(b + vec2i(1, 0)) * (1.0 - f.y);
 }
 
+// Growth rings: where the crystal's growth conditions changed, the front left a
+// faint ridge in the ice (the attach-step iso-line at that moment).
+fn ridges(step: f32) -> f32 {
+  var h = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let R = V.rings[i];
+    if (R > 0.0) {
+      let w = 20.0 + 0.035 * R;
+      let t = (step - R) / w;
+      h += exp(-t * t);
+    }
+  }
+  return h;
+}
+
 // Surface height used for lighting: thickness inside the crystal, falling to 0 at the edge.
 fn surf(p: vec2f) -> f32 {
   let s = sampleFlake(p);
-  return (0.35 + s.r / V.massRef) * s.a;
+  let ridge = ridges(s.g) * V.ringW * smoothstep(0.75, 1.0, s.a);
+  return (0.35 + s.r / V.massRef + ridge) * s.a;
 }
 
 fn hueRot(c: vec3f, a: f32) -> vec3f {
@@ -62,6 +80,27 @@ fn hueRot(c: vec3f, a: f32) -> vec3f {
   let k = vec3f(0.57735);
   let ca = cos(a);
   return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
+}
+
+fn hash1(x: f32) -> f32 {
+  return fract(sin(x * 12.9898 + V.seed * 0.0137) * 43758.5453);
+}
+
+// Defocused specks of light behind the crystal: soft discs with a brighter rim.
+fn bokeh(q: vec2f) -> vec3f {
+  var c = vec3f(0.0);
+  for (var i = 0; i < 12; i++) {
+    let fi = f32(i);
+    let centre = vec2f(hash1(fi * 3.1) * 3.6 - 1.8, hash1(fi * 5.7 + 1.0) * 2.4 - 1.2);
+    let rad = 0.06 + 0.16 * hash1(fi * 7.3 + 2.0);
+    let d = length(q - centre) / rad;
+    let disc = 1.0 - smoothstep(0.88, 1.0, d);
+    let rim = smoothstep(0.6, 0.97, d) * disc;
+    let tint = mix(vec3f(0.35, 0.6, 1.0), vec3f(1.0, 0.75, 0.45), hash1(fi * 11.1 + 3.0));
+    let lum = 0.02 + 0.05 * hash1(fi * 13.7 + 4.0);
+    c += tint * lum * (disc * 0.7 + rim * 0.6);
+  }
+  return c;
 }
 
 // Illumination behind the crystal. q is in screen units (-1..1 on the short axis).
@@ -73,12 +112,8 @@ fn background(q: vec2f) -> vec3f {
   c += vec3f(0.06, 0.20, 0.42) * core;
   c += vec3f(0.55, 0.26, 0.08) * warm * 0.55;
   c += vec3f(0.05, 0.32, 0.30) * cool * 0.45;
+  c += bokeh(q) * V.bokeh;
   return max(hueRot(c, V.hue), vec3f(0.0));
-}
-
-fn hash2(p: vec2f) -> f32 {
-  let h = dot(p, vec2f(127.1, 311.7));
-  return fract(sin(h) * 43758.5453);
 }
 
 @fragment
@@ -96,17 +131,17 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let s = sampleFlake(p);
   let cov = smoothstep(0.08, 0.6, s.a);
 
-  // Height-field normal.
-  let e = max(px, 0.55);
-  let hx = surf(p + vec2f(e, 0.0)) - surf(p - vec2f(e, 0.0));
-  let hy = surf(p + vec2f(0.0, e)) - surf(p - vec2f(0.0, e));
-  let grad = vec2f(hx, hy) / (2.0 * e);
-  let nrm = normalize(vec3f(-grad * V.relief, 1.0));
-
   let bg = background(q);
   var col = bg;
 
   if (cov > 0.0) {
+    // Height-field normal.
+    let e = max(px, 0.55);
+    let hx = surf(p + vec2f(e, 0.0)) - surf(p - vec2f(e, 0.0));
+    let hy = surf(p + vec2f(0.0, e)) - surf(p - vec2f(0.0, e));
+    let grad = vec2f(hx, hy) / (2.0 * e);
+    let nrm = normalize(vec3f(-grad * V.relief, 1.0));
+
     let thick = clamp(s.r / V.massRef, 0.0, 2.0);
     let slope = length(grad * V.relief);
 
@@ -129,6 +164,10 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let spec = pow(max(dot(nrm, Hv), 0.0), 80.0);
     let fres = pow(1.0 - nrm.z, 2.5);
 
+    // Thin-film interference: thickness-dependent pastel tints, as in real plates.
+    let filmPhase = thick * 1.7 + slope * 0.35;
+    let filmCol = 0.5 + 0.5 * cos(6.2831853 * (filmPhase + vec3f(0.0, 0.33, 0.67)));
+
     let iceTint = hueRot(vec3f(0.55, 0.72, 0.92), V.hue * 0.35);
     var ice = refr * (1.05 + 0.25 * thick);
     ice += iceTint * (0.05 + 0.14 * thick);           // light scattered inside the plate
@@ -136,15 +175,9 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     ice += vec3f(0.80, 0.90, 1.0) * edge * 0.30;
     ice += vec3f(0.85, 0.93, 1.0) * rim * 0.35;
     ice += vec3f(1.0) * spec * 0.7 + iceTint * fres * 0.5;
+    ice += (filmCol - 0.5) * V.film * (0.25 + 0.5 * thick + edge);
     col = mix(bg, max(ice, vec3f(0.0)), cov);
   }
 
-  // Vignette, fade and film grain.
-  col *= 1.0 - 0.35 * smoothstep(0.7, 1.9, length(q));
-  col *= V.fade;
-  col += (hash2(frag.xy + V.time) - 0.5) * 0.012;
-
-  // Filmic tone map.
-  col = col / (1.0 + col * 0.6);
-  return vec4f(pow(max(col, vec3f(0.0)), vec3f(1.0 / 1.1)), 1.0);
+  return vec4f(col, 1.0);
 }
