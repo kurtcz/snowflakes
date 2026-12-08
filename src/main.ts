@@ -1,6 +1,8 @@
 import './style.css';
 import { Engine, type ViewParams } from './engine';
+import { WeatherHud } from './hud';
 import {
+  describeStage,
   randomSeed,
   recipeFromSeed,
   seedFromString,
@@ -51,7 +53,14 @@ async function main() {
   let fade = 0;
   let time = 0;
 
-  const start = (seed: number) => {
+  const hud = new WeatherHud(document.querySelector<HTMLDivElement>('#left')!);
+  const backBtn = document.querySelector<HTMLButtonElement>('#back')!;
+  // Our position in this tab's history of grown flakes (browser Back/Forward walks it).
+  const historyIndex = () => (history.state as { i?: number } | null)?.i ?? 0;
+  const syncBack = () => (backBtn.disabled = historyIndex() === 0);
+  let pendingSeed: number | null = null;
+
+  const start = (seed: number, push: boolean) => {
     recipe = recipeFromSeed(seed);
     engine.reset(recipe.stages[0].params.rho);
     engine.setRecipe(
@@ -65,7 +74,11 @@ async function main() {
         sigma: sigmaOverride ?? undefined,
       },
     );
-    history.replaceState(null, '', `${location.pathname}${location.search}#${seedToString(seed)}`);
+    hud.setRecipe(recipe);
+    const url = `${location.pathname}${location.search}#${seedToString(seed)}`;
+    if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
+    else history.replaceState({ i: historyIndex() }, '', url);
+    syncBack();
   };
 
   const next = () => {
@@ -92,14 +105,25 @@ async function main() {
   };
   document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
   canvas.addEventListener('click', next);
+  backBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (historyIndex() > 0) history.back();
+  };
   window.addEventListener('keydown', (e) => {
     if (e.key === ' ' || e.key === 'n') next();
+    else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
+    else if (e.key === 'ArrowRight') history.forward();
   });
-  window.addEventListener('hashchange', () => {
+  // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
+  window.addEventListener('popstate', () => {
     const s = seedFromString(location.hash.slice(1));
-    if (s !== null && s !== recipe.seed) start(s);
+    if (s === null || (s === recipe.seed && phase !== 'fadeOut')) return;
+    if (history.state === null) history.replaceState({ i: 0 }, '');
+    syncBack();
+    pendingSeed = s;
+    if (phase === 'fadeOut') return;
+    next();
   });
-
 
 
   const view = (): ViewParams => ({
@@ -136,6 +160,66 @@ async function main() {
     if (e.key === 's') saveBtn.click();
   });
 
+  const toastEl = document.querySelector<HTMLDivElement>('#toast')!;
+  let toastTimer = 0;
+  const toast = (msg: string) => {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 1800);
+  };
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Webviews and insecure origins may refuse the async clipboard.
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+  };
+
+  // Share the link (it regrows this exact flake); where the platform accepts files,
+  // the picture goes with it.
+  const shareBtn = document.querySelector<HTMLButtonElement>('#share')!;
+  shareBtn.onclick = async (e) => {
+    e.stopPropagation();
+    const url = location.href;
+    const title = `Snowflake ${seedToString(recipe.seed)}`;
+    const text = recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
+    shareBtn.disabled = true;
+    try {
+      if (navigator.share) {
+        let data: ShareData = { title, text, url };
+        if (navigator.canShare?.({ files: [new File([], 'x.png', { type: 'image/png' })] })) {
+          const blob = await engine.exportPNG({ ...view(), fade: 1 }, 2048);
+          const file = new File([blob], `snowflake-${seedToString(recipe.seed)}.png`, { type: 'image/png' });
+          if (navigator.canShare({ ...data, files: [file] })) data = { ...data, files: [file] };
+        }
+        try {
+          await navigator.share(data);
+        } catch (err) {
+          // The PNG render can outlast the click's user activation: retry with the link.
+          if ((err as DOMException).name === 'NotAllowedError' && data.files) await navigator.share({ title, text, url });
+          else if ((err as DOMException).name !== 'AbortError') throw err;
+        }
+      } else {
+        await copyText(url);
+        toast('Link copied');
+      }
+    } catch {
+      toast('Copy the link from the address bar');
+    } finally {
+      shareBtn.disabled = false;
+    }
+  };
+
   // Debug hook: fast-forward growth independent of the display refresh.
   (window as unknown as { snow: unknown }).snow = {
     engine,
@@ -156,7 +240,7 @@ async function main() {
     },
   };
 
-  start(seedFromString(location.hash.slice(1)) ?? randomSeed());
+  start(seedFromString(location.hash.slice(1)) ?? randomSeed(), false);
 
   const frame = (now: number) => {
     requestAnimationFrame(frame);
@@ -180,7 +264,9 @@ async function main() {
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS) {
-        start(randomSeed());
+        if (pendingSeed !== null) start(pendingSeed, false);
+        else start(randomSeed(), true);
+        pendingSeed = null;
         phase = 'fadeIn';
         phaseStart = now;
         fade = 0;
@@ -210,8 +296,9 @@ async function main() {
     gpuBusy = true;
     device.queue.onSubmittedWorkDone().then(() => (gpuBusy = false));
 
+    hud.update(stats.radius / stopRadius);
     info.textContent =
-      `#${seedToString(recipe.seed)} · ${recipe.regimes.join(' → ')} · ` +
+      `#${seedToString(recipe.seed)} · ${recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ')} · ` +
       `step ${(stats.done ? stats.doneStep : engine.step).toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame`;
   };
   requestAnimationFrame(frame);

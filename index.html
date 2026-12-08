@@ -9,14 +9,19 @@
   <body>
     <canvas id="view"></canvas>
     <div id="hud">
-      <div id="info"></div>
+      <div id="left">
+        <div id="info"></div>
+      </div>
       <div id="controls">
+        <button id="back" title="Previous snowflake (←)">Back</button>
         <button id="next" title="New snowflake (Space)">New</button>
         <button id="auto">Auto</button>
         <button id="save" title="Save high-resolution PNG (S)">Save</button>
+        <button id="share" title="Share this snowflake">Share</button>
       </div>
     </div>
     <div id="error"></div>
+    <div id="toast"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

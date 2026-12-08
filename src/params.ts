@@ -1,6 +1,7 @@
 // Seed -> growth conditions. A real crystal's shape records the temperature and
-// humidity it fell through; here each seed picks a short "weather path": a few
-// parameter regimes blended as a function of the crystal's radius.
+// humidity it fell through; here each seed picks a short weather path across the
+// Nakaya diagram, and each point on it selects a parameter regime. Regimes are
+// blended as a function of the crystal's radius.
 
 export interface GrowthParams {
   rho: number; // vapour density
@@ -24,7 +25,15 @@ export interface FlakeRecipe {
   hue: number;
   rotation: number;
   regimes: string[];
+  /** The weather each stage grew in: one point per stage on the Nakaya diagram. */
+  path: WeatherPoint[];
   look: Look;
+}
+
+/** A point on the Nakaya diagram: temperature (°C) and supersaturation (0–1). */
+export interface WeatherPoint {
+  t: number;
+  s: number;
 }
 
 /** Photographic choices that vary per flake (do not affect growth). */
@@ -47,6 +56,32 @@ const REGIMES: Record<string, GrowthParams> = {
   ribbedPlate: { rho: 0.5, beta: 1.3, alpha: 0.08, theta: 0.025, kappa: 0.003, mu: 0.07, gamma: 0.00005, sigma: 0 },
   thinArms: { rho: 0.5, beta: 1.4, alpha: 0.1, theta: 0.005, kappa: 0.001, mu: 0.04, gamma: 0.0001, sigma: 0 },
 };
+
+// Where each regime sits on the Nakaya diagram (temperature °C, supersaturation
+// 0–1): plates near −2 °C and below −17 °C, dendrites around −15 °C when the air
+// is humid, plain plates when it is dry.
+export const ANCHORS: Record<string, WeatherPoint & { label: string }> = {
+  ribbedPlate: { t: -3, s: 0.3, label: 'Ribbed plate' },
+  sideBranch: { t: -12, s: 0.55, label: 'Branched star' },
+  stellarDendrite: { t: -14, s: 0.72, label: 'Stellar dendrite' },
+  fernDendrite: { t: -15, s: 0.92, label: 'Fern dendrite' },
+  thinArms: { t: -17, s: 0.55, label: 'Thin arms' },
+  sectoredPlate: { t: -19, s: 0.35, label: 'Sectored plate' },
+};
+export const T_RANGE = [-22, -2] as const;
+
+// Picks a regime near a weather point; nearer anchors are much more likely.
+function regimeAt(rand: () => number, w: WeatherPoint): string {
+  const names = Object.keys(ANCHORS);
+  const weights = names.map((k) => {
+    const a = ANCHORS[k];
+    const d2 = ((a.t - w.t) / 4) ** 2 + ((a.s - w.s) / 0.25) ** 2;
+    return Math.exp(-d2 * 1.5);
+  });
+  let x = rand() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < names.length; i++) if ((x -= weights[i]) <= 0) return names[i];
+  return names[names.length - 1];
+}
 
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -76,15 +111,25 @@ function jitter(rand: () => number, p: GrowthParams, amount: number): GrowthPara
 
 export function recipeFromSeed(seed: number): FlakeRecipe {
   const rand = mulberry32(seed);
-  const names = Object.keys(REGIMES);
-  const pick = () => names[Math.floor(rand() * names.length)];
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-  const stageCount = 1 + Math.floor(rand() * 3); // 1–3 regimes
+  // The flake's journey through the cloud: it starts somewhere cold and drifts,
+  // usually towards warmer air as it falls, with humidity wandering.
+  const stageCount = 1 + Math.floor(rand() * 3); // 1–3 stages
+  const path: WeatherPoint[] = [];
+  let w: WeatherPoint = { t: -21 + rand() * 18, s: 0.25 + rand() * 0.75 };
   const regimes: string[] = [];
   const stages: Stage[] = [];
   let at = 0;
   for (let i = 0; i < stageCount; i++) {
-    const name = pick();
+    if (i > 0) {
+      w = {
+        t: clamp(w.t + (rand() * 2 - 0.6) * 4, T_RANGE[0], T_RANGE[1]),
+        s: clamp(w.s + (rand() * 2 - 1) * 0.35, 0.15, 1),
+      };
+    }
+    path.push(w);
+    const name = regimeAt(rand, w);
     regimes.push(name);
     const last = i === stageCount - 1;
     at = last ? 1 : at + (1 - at) * (0.25 + rand() * 0.4);
@@ -115,10 +160,13 @@ export function recipeFromSeed(seed: number): FlakeRecipe {
     ringsAt: ringsAt.sort((a, b) => a - b).slice(0, 4),
   };
 
-  return { seed, stages, hue, rotation, regimes, look };
+  return { seed, stages, hue, rotation, regimes, path, look };
 }
 
 // Stages are blended by radius on the GPU (shaders/prepare.wgsl).
+
+export const describeStage = (r: FlakeRecipe, i: number) =>
+  `${ANCHORS[r.regimes[i]].label} ${String(Math.round(r.path[i].t)).replace("-", "\u2212")}\u202f°C`;
 
 export function randomSeed(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0];
