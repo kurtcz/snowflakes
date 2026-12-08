@@ -5,7 +5,7 @@
 // its own, before any similarity score is built?
 
 import { S_FULL, mulberry32, type WeatherPoint } from './params';
-import { BUCKETS, SHAPES, quantize, type Code, type ShapeKey } from './steer';
+import { BUCKETS, SHAPES, quantize, steerTable, type Code, type ShapeKey } from './steer';
 
 /** What the puzzle needs from the app: growing steered flakes and pictures of them. */
 export interface PuzzleHost {
@@ -33,12 +33,49 @@ const LETTERS: [string, ShapeKey, string][] = [
   ['F', 'fernDendrite', 'Fern'],
 ];
 export const REGIONS: Region[] = LETTERS.map(([key, shape, name]) => ({ key, name, ...SHAPES.find((x) => x.key === shape)!.at }));
-const MAX_WAYPOINTS = 3;
 
 /** Waypoints spread evenly over the radius: k waypoints hold BUCKETS / k buckets each. */
 export function pathCodes(keys: string[]): Code[] {
   const pts = keys.map((k) => REGIONS.find((r) => r.key === k)!);
   return Array.from({ length: BUCKETS }, (_, i) => quantize(pts[Math.floor((i * pts.length) / BUCKETS)]));
+}
+
+// The regions' pictures are grown once, in one fixed light, and kept in the
+// browser's Cache Storage under a key made from exactly what grows them (each
+// region's GPU parameter table), so they are regrown only when a region or the
+// shape ladder changes. Bump THUMB_VERSION when the look changes some other way
+// (lighting, shaders, picture size).
+const THUMB_VERSION = 1;
+const THUMB_SEED = 0x5eed7;
+const THUMB_CACHE = 'puzzle-regions';
+
+function thumbHash(): string {
+  let h = 0x811c9dc5 ^ THUMB_VERSION;
+  const eat = (x: number) => (h = Math.imul(h ^ x, 0x01000193));
+  eat(THUMB_SEED);
+  for (const r of REGIONS) {
+    for (const ch of r.key) eat(ch.charCodeAt(0));
+    for (const vapour of [false, true]) for (const v of new Uint32Array(steerTable(pathCodes([r.key]), vapour).buffer)) eat(v);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** The five regions' pictures, from the cache when they are there, grown (and cached) when not. */
+async function regionThumbs(host: PuzzleHost, onEach: (key: string, blob: Blob) => void): Promise<void> {
+  const hash = thumbHash();
+  const url = (key: string) => new URL(`/__puzzle-regions/${hash}/${key}.png`, location.origin).href;
+  const cache = 'caches' in globalThis ? await caches.open(THUMB_CACHE).catch(() => null) : null;
+  if (cache) for (const req of await cache.keys()) if (!req.url.includes(`/${hash}/`)) void cache.delete(req); // stale regions
+  for (const r of REGIONS) {
+    const hit = await cache?.match(url(r.key));
+    if (hit) {
+      onEach(r.key, await hit.blob());
+      continue;
+    }
+    const blob = await host.growHidden(THUMB_SEED, pathCodes([r.key]));
+    await cache?.put(url(r.key), new Response(blob, { headers: { 'content-type': 'image/png' } })).catch(() => {});
+    onEach(r.key, blob);
+  }
 }
 
 /** Puzzle number n: the seed (light and lens) and the hidden path, 2–3 waypoints, no repeats in a row. */
@@ -98,7 +135,8 @@ export function initPuzzle(host: PuzzleHost, first: number) {
   let cursor = 0; // the slot the next region fills
   let solved = false;
   let busy = false;
-  const thumbs = new Map<string, string>(); // region key → picture URL
+  const thumbs = new Map<string, string>(); // region key → picture URL, kept across puzzles
+  let regionsReady: Promise<void> | null = null;
   const urls: string[] = [];
   const keep = (blob: Blob) => {
     const u = URL.createObjectURL(blob);
@@ -117,10 +155,11 @@ export function initPuzzle(host: PuzzleHost, first: number) {
 
   const renderSlots = () => {
     slots.replaceChildren();
-    for (let i = 0; i < MAX_WAYPOINTS; i++) {
+    const last = answer.length - 1;
+    for (let i = 0; i <= last; i++) {
       const filled = i < guess.length;
       const b = h('button', { class: `p-slot${i === cursor ? ' sel' : ''}${filled ? '' : ' empty'}` });
-      b.append(h('small', {}, i === 0 ? 'centre' : i === MAX_WAYPOINTS - 1 ? 'rim' : 'middle'));
+      b.append(h('small', {}, i === 0 ? 'centre' : i === last ? 'rim' : 'middle'));
       if (filled) b.append(chip(guess[i]));
       else b.append(h('span', { class: 'p-chip' }, i === 0 ? 'pick a region' : '—'));
       b.disabled = busy || i > guess.length;
@@ -144,7 +183,7 @@ export function initPuzzle(host: PuzzleHost, first: number) {
       b.disabled = busy;
       b.onclick = () => {
         guess = [...guess.slice(0, cursor), r.key, ...guess.slice(cursor + 1)];
-        cursor = Math.min(cursor + 1, MAX_WAYPOINTS - 1);
+        cursor = Math.min(cursor + 1, answer.length - 1);
         renderSlots();
       };
       palette.append(b);
@@ -178,17 +217,16 @@ export function initPuzzle(host: PuzzleHost, first: number) {
     solved = false;
     guesses.replaceChildren();
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
-    thumbs.clear();
     title.textContent = `Puzzle #${n} · ${answer.length} waypoints`;
     const q = new URLSearchParams(location.search);
     q.set('puzzle', String(n));
     history.replaceState(null, '', `${location.pathname}?${q}`);
-    setBusy(true, 'Growing the regions…');
-    // The regions, in this puzzle's light, so they look as they will in a guess.
-    for (const r of REGIONS) {
-      thumbs.set(r.key, keep(await host.growHidden(p.seed, pathCodes([r.key]))));
+    setBusy(true, thumbs.size ? '' : 'Loading the regions…');
+    regionsReady ??= regionThumbs(host, (key, blob) => {
+      thumbs.set(key, URL.createObjectURL(blob));
       renderPalette();
-    }
+    });
+    await regionsReady;
     status.textContent = 'Growing the target…';
     const src = keep(await host.growHidden(p.seed, pathCodes(answer)));
     targetImg.src = src;
@@ -209,7 +247,7 @@ export function initPuzzle(host: PuzzleHost, first: number) {
     li.append(h('img', { src: pic, alt: '' }), ...keys.map(chip), h('span', { class: 'p-mark' }, hit ? '✓' : ''));
     li.onclick = () => {
       guess = [...keys];
-      cursor = Math.min(guess.length, MAX_WAYPOINTS - 1);
+      cursor = Math.min(guess.length, answer.length - 1);
       renderSlots();
     };
     guesses.prepend(li);
