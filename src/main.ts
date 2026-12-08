@@ -1,5 +1,7 @@
 import './style.css';
-import { Engine, type ViewParams } from './engine';
+import type { Backend, ViewParams } from './backend';
+import { createWebGPU } from './webgpu';
+import { createWebGL2 } from './webgl';
 import { WeatherHud } from './hud';
 import {
   describeStage,
@@ -26,19 +28,19 @@ async function main() {
     document.querySelector<HTMLDivElement>('#error')!.textContent = msg;
   };
 
-  if (!navigator.gpu) return fail('This browser does not support WebGPU yet.');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  if (!adapter) return fail('No WebGPU adapter available.');
-  const device = await adapter.requestDevice();
-  device.lost.then((e) => fail(`GPU device lost: ${e.message}`));
-
-  const context = canvas.getContext('webgpu')!;
-  const format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: 'opaque' });
-
   const query = new URLSearchParams(location.search);
   const n = Math.min(2048, Math.max(256, Number(query.get('n')) || 768));
-  const engine = new Engine(device, context, format, n);
+  // WebGPU where available; WebGL2 elsewhere (or with ?gl=1).
+  let picked: Backend | null = null;
+  try {
+    if (query.get('gl') !== '1') picked = await createWebGPU(canvas, n);
+    picked ??= createWebGL2(canvas, n);
+  } catch (err) {
+    return fail(`${err instanceof Error ? err.message : err}`);
+  }
+  if (!picked) return fail('This browser supports neither WebGPU nor WebGL2 with float render targets.');
+  const engine: Backend = picked;
+  engine.onLost = (reason) => fail(`GPU context lost: ${reason}`);
   const stopRadius = Math.floor(engine.maxRadius * 0.84);
 
   let recipe: FlakeRecipe;
@@ -227,15 +229,12 @@ async function main() {
     async fastForward(ms: number, chunk = 300) {
       const t0 = performance.now();
       while (performance.now() - t0 < ms && !engine.latestStats.done) {
-        const enc = device.createCommandEncoder();
-        engine.simulate(enc, chunk);
-        engine.pollStats(enc);
-        device.queue.submit([enc.finish()]);
-        engine.afterSubmit();
-        await device.queue.onSubmittedWorkDone();
+        await engine.frame(chunk, view());
         await new Promise((r) => setTimeout(r, 0));
       }
+      await engine.frame(0, view());
       await new Promise((r) => setTimeout(r, 50));
+      await engine.frame(0, view());
       return engine.latestStats;
     },
   };
@@ -285,23 +284,22 @@ async function main() {
     else stepsPerFrame = Math.min(1024, Math.ceil(stepsPerFrame * 1.06));
     skipped = 0;
 
-    const encoder = device.createCommandEncoder();
-    if (phase === 'growing' || phase === 'fadeIn') {
-      if (!stats.done) engine.simulate(encoder, stepsPerFrame);
-    }
-    engine.pollStats(encoder);
-    engine.render(encoder, view());
-    device.queue.submit([encoder.finish()]);
-    engine.afterSubmit();
+    const grow = (phase === 'growing' || phase === 'fadeIn') && !stats.done;
     gpuBusy = true;
-    device.queue.onSubmittedWorkDone().then(() => (gpuBusy = false));
+    engine.frame(grow ? stepsPerFrame : 0, view()).then(() => (gpuBusy = false));
 
     hud.update(stats.radius / stopRadius);
     info.textContent =
       `#${seedToString(recipe.seed)} · ${recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ')} · ` +
-      `step ${(stats.done ? stats.doneStep : engine.step).toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame`;
+      `step ${(stats.done ? stats.doneStep : engine.step).toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame · ${engine.name}`;
   };
   requestAnimationFrame(frame);
 }
 
 main();
+
+// Offline support for the installed web app (production builds only: in dev it
+// would cache Vite's unhashed modules).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(console.warn));
+}

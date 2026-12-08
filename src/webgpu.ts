@@ -4,35 +4,25 @@ import simCode from './shaders/sim.wgsl?raw';
 import heightCode from './shaders/height.wgsl?raw';
 import shadeCode from './shaders/shade.wgsl?raw';
 import postCode from './shaders/post.wgsl?raw';
-import type { FlakeRecipe, Look } from './params';
+import type { FlakeRecipe } from './params';
+
+import {
+  EMPTY_STATS,
+  exportSize,
+  pixelsToPNG,
+  postUniforms,
+  recipeUniforms,
+  shadeUniforms,
+  type Backend,
+  type GrowthLimits,
+  type Stats,
+  type ViewParams,
+} from './backend';
 
 const MAX_STEPS_PER_FRAME = 1024;
 const STATS_BYTES = 64; // ST_COUNT u32s, see common.wgsl
-
-/** Growth limits that are part of a flake's definition (evaluated on the GPU). */
-export interface GrowthLimits {
-  limitR: number; // stop once the crystal reaches this hex radius ...
-  grace: number; // ... plus this many steps, so the tips can fill in
-  maxSteps: number;
-  stall: number; // stop after this many steps without radius growth
-  sigma?: number; // noise override
-}
 const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
-
 const SCENE_FORMAT: GPUTextureFormat = 'rgba16float';
-
-export interface ViewParams {
-  viewRadius: number;
-  massRef: number;
-  relief: number;
-  hue: number;
-  fade: number;
-  rotation: number;
-  time: number;
-  seed: number;
-  look: Look;
-  rings: number[]; // attach steps of the growth rings formed so far
-}
 
 interface Target {
   view: GPUTextureView;
@@ -48,19 +38,26 @@ interface SceneTarget {
   postBG: GPUBindGroup;
 }
 
-export interface Stats {
-  radius: number;
-  cells: number;
-  done: boolean;
-  doneStep: number;
-  rings: number[]; // step at which each ring radius was reached (0 = not yet)
+/** Creates the WebGPU backend, or returns null where WebGPU is unavailable. */
+export async function createWebGPU(canvas: HTMLCanvasElement, n: number): Promise<WebGPUBackend | null> {
+  if (!navigator.gpu) return null;
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) return null;
+  const device = await adapter.requestDevice();
+  const context = canvas.getContext('webgpu');
+  if (!context) return null;
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format, alphaMode: 'opaque' });
+  const backend = new WebGPUBackend(device, context, format, n);
+  device.lost.then((e) => backend.onLost?.(e.message));
+  return backend;
 }
 
-const EMPTY_STATS: Stats = { radius: 0, cells: 1, done: false, doneStep: 0, rings: [0, 0, 0, 0] };
-
 /** GPU snow crystal growth (Gravner–Griffeath) plus the photographic renderer. */
-export class Engine {
+export class WebGPUBackend implements Backend {
+  readonly name = 'WebGPU';
   readonly n: number;
+  onLost?: (reason: string) => void;
   step = 0;
 
   private device: GPUDevice;
@@ -288,7 +285,6 @@ export class Engine {
     data.set([1, 1, 0, 0], k);
     this.device.queue.writeBuffer(this.state[0], 0, data);
     const st = new Uint32Array(STATS_BYTES / 4);
-    st[1] = 1;
     this.device.queue.writeBuffer(this.stats, 0, st);
     this.step = 0;
     this.lastStats = EMPTY_STATS;
@@ -301,24 +297,32 @@ export class Engine {
    * same recipe grows the same crystal however the steps are batched.
    */
   setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits): void {
-    const st = recipe.stages;
-    if (st.length > 3) throw new Error('at most 3 stages');
+    const r = recipeUniforms(recipe, ringRadii, lim, this.n, this.maxRadius);
     const buf = new ArrayBuffer(160);
     const u = new Uint32Array(buf);
     const f = new Float32Array(buf);
-    const limitR = Math.min(Math.floor(lim.limitR), this.maxRadius - 2);
-    u.set([this.n, recipe.seed >>> 0, limitR, this.maxRadius, st.length, lim.maxSteps, lim.stall, lim.grace]);
-    f.set([st[0].params.rho, lim.sigma ?? st[0].params.sigma, 0.06, 0], 8);
-    f.set([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9), 12);
-    st.forEach(({ params: p, until }, i) => {
-      f.set([p.beta, p.alpha, p.theta, p.kappa], 16 + i * 4);
-      f.set([p.mu, p.gamma, until, 0], 28 + i * 4);
-    });
+    u.set([r.n, r.seed, r.limitR, r.maxR, r.stageCount, r.maxSteps, r.stall, r.grace]);
+    f.set([r.rho, r.sigma, r.blend, 0], 8);
+    f.set(r.rings, 12);
+    for (let i = 0; i < 3; i++) {
+      f.set(r.stageA.subarray(i * 4, i * 4 + 4), 16 + i * 4);
+      f.set(r.stageB.subarray(i * 4, i * 4 + 4), 28 + i * 4);
+    }
     this.device.queue.writeBuffer(this.recipeBuf, 0, buf);
   }
 
+  async frame(steps: number, v: ViewParams): Promise<void> {
+    const enc = this.device.createCommandEncoder();
+    if (steps > 0) this.simulate(enc, steps);
+    this.pollStats(enc);
+    this.render(enc, v);
+    this.device.queue.submit([enc.finish()]);
+    this.afterSubmit();
+    await this.device.queue.onSubmittedWorkDone();
+  }
+
   /** Encode `count` model steps. */
-  simulate(encoder: GPUCommandEncoder, count: number): void {
+  private simulate(encoder: GPUCommandEncoder, count: number): void {
     count = Math.min(count, MAX_STEPS_PER_FRAME);
     if (count <= 0) return;
     const steps = new Uint32Array((count * STEP_STRIDE) / 4);
@@ -345,7 +349,7 @@ export class Engine {
   }
 
   /** Draw the current crystal to the canvas. */
-  render(encoder: GPUCommandEncoder, v: ViewParams): void {
+  private render(encoder: GPUCommandEncoder, v: ViewParams): void {
     const canvas = this.context.canvas as HTMLCanvasElement;
     const { width, height } = canvas;
     let scene = this.screenScene;
@@ -364,27 +368,8 @@ export class Engine {
     new Float32Array(hp, 8, 1).set([this.rho]);
     this.device.queue.writeBuffer(this.heightParams, 0, hp);
 
-    const L = v.look;
-    const rings = [0, 1, 2, 3].map((i) => v.rings[i] ?? 0);
-    this.device.queue.writeBuffer(
-      this.shadeBuf,
-      0,
-      new Float32Array([
-        width, height, this.n, v.viewRadius,
-        v.massRef, v.relief, v.hue, v.rotation,
-        v.seed % 65536, L.film, L.bokeh, L.ringW,
-        ...rings,
-      ]),
-    );
-    this.device.queue.writeBuffer(
-      this.postBuf,
-      0,
-      new Float32Array([
-        width, height, L.dof, v.fade,
-        Math.cos(L.tilt), Math.sin(L.tilt), L.focus, v.time,
-        0.012, 0.35, 0, 0,
-      ]),
-    );
+    this.device.queue.writeBuffer(this.shadeBuf, 0, shadeUniforms(width, height, this.n, v));
+    this.device.queue.writeBuffer(this.postBuf, 0, postUniforms(width, height, v));
 
     const wg = Math.ceil(this.n / 16);
     const cp = encoder.beginComputePass();
@@ -416,10 +401,7 @@ export class Engine {
   async exportPNG(v: ViewParams, longSide = 4096): Promise<Blob> {
     const canvas = this.context.canvas as HTMLCanvasElement;
     const aspect = canvas.width / Math.max(1, canvas.height);
-    const maxDim = this.device.limits.maxTextureDimension2D;
-    const long = Math.min(longSide, maxDim);
-    const width = Math.round(aspect >= 1 ? long : long * aspect);
-    const height = Math.round(aspect >= 1 ? long / aspect : long);
+    const { width, height } = exportSize(aspect, longSide, this.device.limits.maxTextureDimension2D);
 
     const scene = this.makeScene(width, height);
     const format: GPUTextureFormat = 'rgba8unorm';
@@ -449,9 +431,7 @@ export class Engine {
     out.destroy();
     scene.tex.destroy();
 
-    const oc = new OffscreenCanvas(width, height);
-    oc.getContext('2d')!.putImageData(new ImageData(pixels, width, height), 0, 0);
-    return oc.convertToBlob({ type: 'image/png' });
+    return pixelsToPNG(pixels, width, height);
   }
 
   /** Debug: read the current state buffer (attach, b, c, d per cell). */
@@ -472,14 +452,14 @@ export class Engine {
   }
 
   /** Queue an async read of growth stats; returns the latest known values. */
-  pollStats(encoder: GPUCommandEncoder): Stats {
+  private pollStats(encoder: GPUCommandEncoder): Stats {
     if (!this.statsPending) {
       encoder.copyBufferToBuffer(this.stats, 0, this.statsRead, 0, STATS_BYTES);
     }
     return this.lastStats;
   }
 
-  afterSubmit(): void {
+  private afterSubmit(): void {
     if (this.statsPending) return;
     this.statsPending = true;
     const gen = this.generation;
@@ -487,7 +467,7 @@ export class Engine {
       const u = new Uint32Array(this.statsRead.getMappedRange().slice(0));
       this.statsRead.unmap();
       if (gen === this.generation) {
-        this.lastStats = { radius: u[0], cells: u[1], done: u[2] !== 0, doneStep: u[4], rings: [...u.slice(5, 9)] };
+        this.lastStats = { radius: u[0], done: u[2] !== 0, doneStep: u[4], rings: [...u.slice(5, 9)] };
       }
       this.statsPending = false;
     });

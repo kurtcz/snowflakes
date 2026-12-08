@@ -28,7 +28,15 @@ npm install
 npm run dev
 ```
 
-Needs WebGPU (Chrome/Edge, Safari 26+, Firefox on Windows).
+Runs on WebGPU (Chrome/Edge, Safari 26+, Firefox on Windows) and falls back to
+WebGL2 elsewhere (needs `EXT_color_buffer_float`, which practically every WebGL2
+device has). The same seed grows the same flake on both; the info line shows
+which backend is in use, and `?gl=1` forces WebGL2.
+
+`npm run build` makes an installable web app (PWA) in `dist/`: add it to the
+home screen or install it from the browser, and it keeps working offline. The
+service worker is only registered in production builds; `npm run preview`
+serves the build locally.
 
 Space / click / **New**: next flake · **Auto**: cycle automatically ·
 S / **Save**: high-resolution PNG (4096 px long side) · **Share**: the system
@@ -40,6 +48,10 @@ URL options: `?n=1024` lattice size, `?auto=0` stay on one flake,
 
 ## Layout
 
+- `src/backend.ts` — what the app needs from a GPU backend, and the uniform layouts both share
+- `src/webgpu.ts` — WebGPU backend (compute shaders, indirect dispatch)
+- `src/webgl.ts` — WebGL2 backend: the same passes as fragment shaders in `src/shaders/gl/`,
+  with a 2×2 control texture in place of the stats buffer
 - `src/shaders/prepare.wgsl` — per-step parameters and dispatch size, from the radius
 - `src/shaders/sim.wgsl` — the growth model (two passes per step)
 - `src/shaders/height.wgsl` — state → render texture
@@ -47,4 +59,5 @@ URL options: `?n=1024` lattice size, `?auto=0` stay on one flake,
 - `src/shaders/post.wgsl` — depth of field, bloom, grain, tone map
 - `src/params.ts` — seed → weather path, growth regimes and photographic look
 - `src/hud.ts` — the Nakaya diagram overlay
-- `src/engine.ts` — WebGPU plumbing; `src/main.ts` — loop and UI
+- `src/main.ts` — loop and UI
+- `public/` — web app manifest, icons, service worker (`sw.js`)

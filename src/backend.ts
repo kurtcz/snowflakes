@@ -1,0 +1,122 @@
+// What the app needs from a GPU backend (WebGPU or the WebGL2 fallback), and the
+// pieces both share: recipe packing and the shading/post uniform layouts.
+
+import type { FlakeRecipe, Look } from './params';
+
+/** Growth limits that are part of a flake's definition (evaluated on the GPU). */
+export interface GrowthLimits {
+  limitR: number; // stop once the crystal reaches this hex radius ...
+  grace: number; // ... plus this many steps, so the tips can fill in
+  maxSteps: number;
+  stall: number; // stop after this many steps without radius growth
+  sigma?: number; // noise override
+}
+
+export interface ViewParams {
+  viewRadius: number;
+  massRef: number;
+  relief: number;
+  hue: number;
+  fade: number;
+  rotation: number;
+  time: number;
+  seed: number;
+  look: Look;
+  rings: number[]; // attach steps of the growth rings formed so far
+}
+
+export interface Stats {
+  radius: number;
+  done: boolean;
+  doneStep: number;
+  rings: number[]; // step at which each ring radius was reached (0 = not yet)
+}
+
+export const EMPTY_STATS: Stats = { radius: 0, done: false, doneStep: 0, rings: [0, 0, 0, 0] };
+
+export interface Backend {
+  readonly name: 'WebGPU' | 'WebGL2';
+  readonly n: number;
+  /** Radius (in cells) at which the vapour reservoir starts. */
+  readonly maxRadius: number;
+  /** Model steps issued so far for this flake. */
+  readonly step: number;
+  /** Latest growth stats read back from the GPU (a frame or two behind). */
+  readonly latestStats: Stats;
+  reset(rho: number): void;
+  setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits): void;
+  /** Run `steps` model steps, then draw; resolves once the GPU has finished. */
+  frame(steps: number, v: ViewParams): Promise<void>;
+  /** Render off-screen at high resolution and encode a PNG. */
+  exportPNG(v: ViewParams, longSide?: number): Promise<Blob>;
+  /** Called if the GPU context is lost. */
+  onLost?: (reason: string) => void;
+}
+
+export const STAGE_BLEND = 0.06; // radius fraction over which stages blend
+
+/** The flake's growth definition, as both backends upload it. */
+export function recipeUniforms(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits, n: number, maxR: number) {
+  const st = recipe.stages;
+  if (st.length > 3) throw new Error('at most 3 stages');
+  const stageA = new Float32Array(12);
+  const stageB = new Float32Array(12);
+  st.forEach(({ params: p, until }, i) => {
+    stageA.set([p.beta, p.alpha, p.theta, p.kappa], i * 4);
+    stageB.set([p.mu, p.gamma, until, 0], i * 4);
+  });
+  return {
+    n,
+    seed: recipe.seed >>> 0,
+    limitR: Math.min(Math.floor(lim.limitR), maxR - 2),
+    maxR,
+    stageCount: st.length,
+    maxSteps: lim.maxSteps,
+    stall: lim.stall,
+    grace: lim.grace,
+    rho: st[0].params.rho,
+    sigma: lim.sigma ?? st[0].params.sigma,
+    blend: STAGE_BLEND,
+    rings: new Float32Array([0, 1, 2, 3].map((i) => ringRadii[i] ?? 1e9)),
+    stageA,
+    stageB,
+  };
+}
+export type RecipeUniforms = ReturnType<typeof recipeUniforms>;
+
+/** Shading uniforms: the View struct of shade.wgsl (4 × vec4). */
+export function shadeUniforms(width: number, height: number, n: number, v: ViewParams): Float32Array {
+  const L = v.look;
+  const rings = [0, 1, 2, 3].map((i) => v.rings[i] ?? 0);
+  return new Float32Array([
+    width, height, n, v.viewRadius,
+    v.massRef, v.relief, v.hue, v.rotation,
+    v.seed % 65536, L.film, L.bokeh, L.ringW,
+    ...rings,
+  ]);
+}
+
+/** Lens/film uniforms: the Post struct of post.wgsl (3 × vec4). */
+export function postUniforms(width: number, height: number, v: ViewParams): Float32Array {
+  const L = v.look;
+  return new Float32Array([
+    width, height, L.dof, v.fade,
+    Math.cos(L.tilt), Math.sin(L.tilt), L.focus, v.time,
+    0.012, 0.35, 0, 0,
+  ]);
+}
+
+/** Export size with the screen's aspect ratio and the given long side. */
+export function exportSize(aspect: number, longSide: number, maxDim: number) {
+  const long = Math.min(longSide, maxDim);
+  return {
+    width: Math.round(aspect >= 1 ? long : long * aspect),
+    height: Math.round(aspect >= 1 ? long / aspect : long),
+  };
+}
+
+export async function pixelsToPNG(pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): Promise<Blob> {
+  const oc = new OffscreenCanvas(width, height);
+  oc.getContext('2d')!.putImageData(new ImageData(pixels, width, height), 0, 0);
+  return oc.convertToBlob({ type: 'image/png' });
+}
