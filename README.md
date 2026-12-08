@@ -216,11 +216,30 @@ through, so hand that weather to the player instead of a random walk.
   pull focus on the tilted focal plane before it sublimates. Scored on
   sharpness and framing. Short, tense, and reuses the existing render.
 
-### Suggested order
+### Ranking
 
-Steering (1) first, then the daily puzzle (A), then The Fall (B). Steering is a
-small change to what exists, it stays deterministic because it is keyed by
-radius, and both games are built on it.
+Ranked by delight for the effort, counting what each one unlocks. Effort: S
+is days, M is a week or two, L is a project of its own. Idea C is split, because
+its two halves differ a lot in cost.
+
+| # | Idea | Effort | Why here |
+|---|------|--------|----------|
+| 1 | **Steer the fall** (1) | S–M | The foundation: A, 6, 4 and the remixing in C all need a weather path that a person sets. The breath-into-the-mic moment is the most memorable thing on the list. |
+| 2 | **Reverse the weather** (A) | M | The only idea with a daily reason to come back, and it teaches the Nakaya diagram. Needs 1 plus a similarity score. |
+| 3 | **Rewind and branch** (6) | M | Multiplies 1 and A: undo in the puzzle, "what if" in the toy, and time-lapse export. Watch the memory: one 768² snapshot is ~10 MB, so space snapshots by radius and keep them few. |
+| 4 | **Today's flake over your city** (4) | S | Unique and scientifically honest, and new every day. Turning a forecast profile into a weather path is easy once 1 exists. Needs location and network, so the offline app falls back to a random sky. |
+| 5 | **Journal and specimen cards** (C, first half) | S | The sharing loop: name it, pin it, send a card that regrows the flake. Mostly UI on top of seeds and paths that already exist. |
+| 6 | **The flake plays itself** (3, second half) | S | Web Audio and the radius the GPU already reports are enough for notes pitched by radius and ring chimes. Turns watching into listening. |
+| 7 | **Songs as flakes** (3, first half) | S–M after steering | "What does this song look like as a snowflake?" is the most shareable question on the list. Analyse a song the user picks (or listen through the mic) into a weather path over the song's length: bass → temperature, loudness → supersaturation, so choruses grow branches and quiet passages grow plates. The path is plain data, so the link regrows the flake without the audio. Streaming apps can't be tapped, so it takes local files or the mic. |
+| 8 | **Morphology map** (9) | M | Makes the diagram tangible, and is beautiful as a poster. Needs many small lattices in one dispatch, which then also gives 7 and 10. |
+| 9 | **Names as seeds** (5) | S | An afternoon's work, giftable. SVG/STL export for ornaments is extra and could come later. |
+| 10 | **Near twins** (10) | S after the map | A striking one-off demonstration, but little to come back for. |
+| 11 | **Bentley's camera** (D) | M | Reuses the render and the focus plane, but whether it is fun is unproven. Worth a quick prototype before committing. |
+| 12 | **Warm, paint and refreeze** (2) | S / M | Global warming and refreezing is cheap and pleasant. Local painting breaks the six-fold symmetry, which works against the app's realism. |
+| 13 | **Snow globe** (7) | M–L | Lovely ambience, but on top of the batched lattices it needs a 3D scene. |
+| 14 | **Lighting modes** (8) | S | Easy, but the seed already varies the light. A setting more than an idea. |
+| 15 | **Field guide** (C, second half) | L | Needs a reliable classifier of crystal types, and the 2D model covers only the plate types. |
+| 16 | **The Fall** (B) | L | The biggest payoff and the riskiest: a 3D world, flight, volumetric cloud. A separate game, best started once 1, 6 and the batched lattices exist, since it is built from them. |
 
 ## Working titles
 
@@ -240,20 +259,20 @@ little of that.
 | 4 | **Flakefinity** ♥ | Infinity: endless generation, no two alike. Clear promise, easy to say. |
 | 5 | **Snowflakery** ♥ | Snowflake + "-ery" as in bakery, brewery, pottery: a small workshop where flakes are made by hand, one at a time. Warm and crafty, and it says "snow" up front, so the slang meaning of "flake" doesn't come through. A bit long, and cosier than the scientific realism of the app. |
 | 6 | **Never Twice** ✦ | "No two snowflakes are alike", the idea behind the app. Works as a title or a tagline. |
-| 7 | **Flakeometry** | Geometry: hexagonal lattice, symmetry, the maths behind the beauty. Slightly educational in tone. |
-| 8 | **Bentley** ✦ | Wilson "Snowflake" Bentley, who took the first snowflake photomicrographs in 1885; the rendering imitates that kind of macro photography. Also a car brand, which dominates searches. |
-| 9 | **Flaktal** | Fractal: branching dendrites, self-similarity. Short and techy, but reads as "Flak" (anti-aircraft fire), and the pronunciation is unclear. |
-| 10 | **Hexflake** ♥ ✦ | Hexagonal lattice and the Koch snowflake curve from maths. Simple; a little technical. |
-| 11 | **FlakeForge** ♥ | Forging: crafted, made to order; alliteration. Fire and metal sit oddly with ice, and "Forge" is common in developer tools. |
-| 12 | **Flaktory** | Factory: endless production line. Industrial, against the delicacy of the subject; also reads as "Flak". |
-| 13 | **Flakify** | Verb: turn anything into a flake. Sounds like a photo filter, and close to "flaky". |
-| 14 | **Flaketastic** | Fantastic: playful and upbeat, but generic and childish for an app that aims at realism. |
-| 15 | **Flakeuphoria** | Euphoria: delight, being overwhelmed by beauty. Hard to spell and say. |
-| 16 | **Flakemania** | Mania: craze, collecting, a little obsessive. Generic, and sounds like a game. |
-| 17 | **Flaklet** | Small flake; "-let" suggests something tiny or a code library. Undersells the app. |
-| 18 | **Flake-o-Matic** | A retro vending machine that churns out flakes. Kitsch; hyphens are awkward in store listings. |
-| 19 | **Flake It!** | "Make it", but also "fake it", the opposite of grown, real flakes. |
-| 20 | **Flake-a-Doodle** | Cock-a-doodle-doo, doodling: childish scribbles, against the realism. |
+| 8 | **Flakeometry** | Geometry: hexagonal lattice, symmetry, the maths behind the beauty. Slightly educational in tone. |
+| 9 | **Bentley** ✦ | Wilson "Snowflake" Bentley, who took the first snowflake photomicrographs in 1885; the rendering imitates that kind of macro photography. Also a car brand, which dominates searches. |
+| 10 | **Flaktal** | Fractal: branching dendrites, self-similarity. Short and techy, but reads as "Flak" (anti-aircraft fire), and the pronunciation is unclear. |
+| 11 | **Hexflake** ♥ ✦ | Hexagonal lattice and the Koch snowflake curve from maths. Simple; a little technical. |
+| 12 | **FlakeForge** ♥ | Forging: crafted, made to order; alliteration. Fire and metal sit oddly with ice, and "Forge" is common in developer tools. |
+| 13 | **Flaktory** | Factory: endless production line. Industrial, against the delicacy of the subject; also reads as "Flak". |
+| 14 | **Flakify** | Verb: turn anything into a flake. Sounds like a photo filter, and close to "flaky". |
+| 15 | **Flaketastic** | Fantastic: playful and upbeat, but generic and childish for an app that aims at realism. |
+| 16 | **Flakeuphoria** | Euphoria: delight, being overwhelmed by beauty. Hard to spell and say. |
+| 17 | **Flakemania** | Mania: craze, collecting, a little obsessive. Generic, and sounds like a game. |
+| 18 | **Flaklet** | Small flake; "-let" suggests something tiny or a code library. Undersells the app. |
+| 19 | **Flake-o-Matic** | A retro vending machine that churns out flakes. Kitsch; hyphens are awkward in store listings. |
+| 20 | **Flake It!** | "Make it", but also "fake it", the opposite of grown, real flakes. |
+| 21 | **Flake-a-Doodle** | Cock-a-doodle-doo, doodling: childish scribbles, against the realism. |
 
 ### Favourites on the stores
 
