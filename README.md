@@ -125,8 +125,9 @@ Platform notes:
 
 ## Working titles
 
-Ranked by preference. ♥ marks the owner's favourites; ✦ marks suggestions added to the original list. Nothing
-here has been checked against app stores, domains or trademarks yet.
+Ranked by preference. ♥ marks the owner's favourites; ✦ marks suggestions added to the original list.
+The favourites were checked on the app stores (see below); nothing has been
+checked against domains or trademarks yet.
 
 A general caution: in English slang "flake" means an unreliable person, and
 "flaky" means unreliable software. Names that put "flake" up front carry a
@@ -154,3 +155,19 @@ little of that.
 | 18 | **Flake-o-Matic** | A retro vending machine that churns out flakes. Kitsch; hyphens are awkward in store listings. |
 | 19 | **Flake It!** | "Make it", but also "fake it", the opposite of grown, real flakes. |
 | 20 | **Flake-a-Doodle** | Cock-a-doodle-doo, doodling: childish scribbles, against the realism. |
+
+### Favourites on the app stores
+
+Searched on 2026-12-08: the App Store (US and CZ, through the iTunes Search
+API) and Google Play (US). "Free" means no app with that name, or one close to
+it, came up. It does not rule out a trademark or an unlisted app.
+
+| Name | App Store | Google Play | Notes |
+|------|-----------|-------------|-------|
+| **Flakeidoscope** | free | free | |
+| **Sixfold** | taken | taken | About 8 games: an exact "Sixfold" (Lumen Services), "Sixfold: Daily Puzzles", "Sixfold Klondike", "Sixfold Atelier" and others |
+| **Nakaya** | free | free | Only developers with that surname. Nakaya is also a well-known Japanese fountain-pen brand. |
+| **Flakefinity** | free | free | |
+| **Snowflakery** | free | free | Search falls back to "Snowflake" (the data company's apps, wallpapers) |
+| **Hexflake** | free | free | "Hexaflake" is also a known fractal (a hexagonal Koch-like snowflake) |
+| **FlakeForge** | free | free | Searches drift to "Forge" games and FlashForge 3D printers |
