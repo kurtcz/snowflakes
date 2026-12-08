@@ -138,14 +138,14 @@ little of that.
 | 2 | **Sixfold** ✦ | The six-fold symmetry every snow crystal shares; calm, elegant, short. Doesn't say "snow" on its own, so it needs an icon or a subtitle. |
 | 3 | **Nakaya** ✦ | Ukichiro Nakaya, the physicist who first grew snow crystals in a lab and mapped shapes to temperature and humidity. The app's weather diagram is his. He called snow crystals "letters sent from heaven". Quiet and scientific; unknown to most people. |
 | 4 | **Flakefinity** | Infinity: endless generation, no two alike. Clear promise, easy to say. |
-| 5 | **Never Twice** ✦ | "No two snowflakes are alike", the idea behind the app. Works as a title or a tagline. |
-| 6 | **Flakeometry** | Geometry: hexagonal lattice, symmetry, the maths behind the beauty. Slightly educational in tone. |
-| 7 | **Bentley** ✦ | Wilson "Snowflake" Bentley, who took the first snowflake photomicrographs in 1885; the rendering imitates that kind of macro photography. Also a car brand, which dominates searches. |
-| 8 | **Flaktal** | Fractal: branching dendrites, self-similarity. Short and techy, but reads as "Flak" (anti-aircraft fire), and the pronunciation is unclear. |
-| 9 | **Hexflake** ✦ | Hexagonal lattice and the Koch snowflake curve from maths. Simple; a little technical. |
-| 10 | **FlakeForge** | Forging: crafted, made to order; alliteration. Fire and metal sit oddly with ice, and "Forge" is common in developer tools. |
-| 11 | **Flaktory** | Factory: endless production line. Industrial, against the delicacy of the subject; also reads as "Flak". |
-| 12 | **Showflakery** | Show + snowflake + -ery: a gallery or showcase. Easily mistaken for a typo of "Snowflakery". |
+| 5 | **Snowflakery** | Snowflake + "-ery" as in bakery, brewery, pottery: a small workshop where flakes are made by hand, one at a time. Warm and crafty, and it says "snow" up front, so the slang meaning of "flake" doesn't come through. A bit long, and cosier than the scientific realism of the app. |
+| 6 | **Never Twice** ✦ | "No two snowflakes are alike", the idea behind the app. Works as a title or a tagline. |
+| 7 | **Flakeometry** | Geometry: hexagonal lattice, symmetry, the maths behind the beauty. Slightly educational in tone. |
+| 8 | **Bentley** ✦ | Wilson "Snowflake" Bentley, who took the first snowflake photomicrographs in 1885; the rendering imitates that kind of macro photography. Also a car brand, which dominates searches. |
+| 9 | **Flaktal** | Fractal: branching dendrites, self-similarity. Short and techy, but reads as "Flak" (anti-aircraft fire), and the pronunciation is unclear. |
+| 10 | **Hexflake** ✦ | Hexagonal lattice and the Koch snowflake curve from maths. Simple; a little technical. |
+| 11 | **FlakeForge** | Forging: crafted, made to order; alliteration. Fire and metal sit oddly with ice, and "Forge" is common in developer tools. |
+| 12 | **Flaktory** | Factory: endless production line. Industrial, against the delicacy of the subject; also reads as "Flak". |
 | 13 | **Flakify** | Verb: turn anything into a flake. Sounds like a photo filter, and close to "flaky". |
 | 14 | **Flaketastic** | Fantastic: playful and upbeat, but generic and childish for an app that aims at realism. |
 | 15 | **Flakeuphoria** | Euphoria: delight, being overwhelmed by beauty. Hard to spell and say. |
