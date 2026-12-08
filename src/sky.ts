@@ -168,12 +168,28 @@ function pathFor(col: Layer[], top: number, bottom: number): Code[] {
     const f = b.z === a.z ? 0 : (z - a.z) / (b.z - a.z);
     return { t: a.t + (b.t - a.t) * f, excess: a.excess + (b.excess - a.excess) * f };
   };
-  return Array.from({ length: BUCKETS }, (_, i) => {
-    const w = at(zTop + ((zBot - zTop) * i) / (BUCKETS - 1));
+  const point = (z: number) => {
+    const w = at(z);
     // Colder than the model's range grows columns in nature; here, the coldest plates.
     const t = Math.min(T_RANGE[1], Math.max(T_RANGE[0], w.t));
     const s = Math.min(S_RANGE[1], Math.max(S_RANGE[0], w.excess / S_FULL));
-    return quantize({ t, s });
+    return { t, s };
+  };
+  // The path is kept against radius, and a crystal falling at a steady speed
+  // grows faster the more vapour there is: roughly in proportion to it. So the
+  // humid part of the fall makes most of the flake and a dry stretch only a rim.
+  const STEPS = 400;
+  const fine = Array.from({ length: STEPS + 1 }, (_, i) => point(zTop + ((zBot - zTop) * i) / STEPS));
+  const grown = [0];
+  for (let i = 1; i <= STEPS; i++) grown.push(grown[i - 1] + (fine[i - 1].s + fine[i].s) / 2);
+  const total = grown[STEPS];
+  let k = 0;
+  return Array.from({ length: BUCKETS }, (_, i) => {
+    const want = (total * i) / (BUCKETS - 1);
+    while (k < STEPS - 1 && grown[k + 1] < want) k++;
+    const f = (want - grown[k]) / (grown[k + 1] - grown[k] || 1);
+    const [a, b] = [fine[k], fine[k + 1]];
+    return quantize({ t: a.t + (b.t - a.t) * f, s: a.s + (b.s - a.s) * f });
   });
 }
 

@@ -18,7 +18,6 @@ import {
   type DetailSetting,
 } from './detail';
 import {
-  ANCHORS,
   describeStage,
   randomSeed,
   recipeFromSeed,
@@ -41,11 +40,13 @@ import {
   steerTable,
   steeredRecipe,
   summary,
+  regimeLabel,
   type Code,
 } from './steer';
 import { initNav } from './nav';
 import { initPuzzle, todaysPuzzle } from './puzzle';
 import { initSky } from './sky';
+import { initMap } from './map';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
 
@@ -80,8 +81,10 @@ async function main() {
   const puzzleMode = query.has('puzzle');
   // ?sky (with lat, lon, place, day): today's flake over a place (src/sky.ts).
   const skyMode = !puzzleMode && query.has('sky');
-  const prototype = puzzleMode || skyMode; // the forecast or the puzzle picks the flakes, not the player
-  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : 'demo');
+  // ?map (with t, s, seed): the morphology map, a grid of flakes over the diagram (src/map.ts).
+  const mapMode = !puzzleMode && !skyMode && query.has('map');
+  const prototype = puzzleMode || skyMode || mapMode; // the forecast, the puzzle or the map picks the flakes, not the player
+  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : 'demo');
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
   // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>".
@@ -228,7 +231,7 @@ async function main() {
       hud.setRecipe(recipe);
     }
     sound.reset(seed);
-    if (puzzleMode) return; // the hash would give the answer away
+    if (puzzleMode || mapMode) return; // the hash would give the answer away; the map keeps its view there
     const url = `${location.pathname}${location.search}#${flakeId()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
@@ -563,6 +566,7 @@ async function main() {
     }
   };
   window.addEventListener('keydown', (e) => {
+    if (mapMode && !document.body.classList.contains('map-open')) return; // the map has its own Save poster
     if (e.key === 's' && !(e.target instanceof HTMLInputElement)) saveBtn.click();
   });
 
@@ -596,7 +600,7 @@ async function main() {
   const shareBtn = document.querySelector<HTMLButtonElement>('#share')!;
   shareBtn.onclick = async (e) => {
     e.stopPropagation();
-    const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : location.href;
+    const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : mapMode ? shareLink(flakeId()) : location.href;
     const title = `Snowflake ${flakeId()}`;
     const text = describeFlake();
     shareBtn.disabled = true;
@@ -634,7 +638,7 @@ async function main() {
 
   const describeFlake = () =>
     steer
-      ? `Steered${steer.live ? ' (live)' : ''}: ${summary(steer.codes).map((r) => ANCHORS[r.regime].label).join(' → ')}`
+      ? `Steered${steer.live ? ' (live)' : ''}: ${summary(steer.codes).map((r) => regimeLabel(r.regime)).join(' → ')}`
       : recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
   // The info line abbreviates a steered flake's path.
   const shortId = () => (steer ? flakeId().replace(/~[\w-]+/, '~…') : flakeId());
@@ -650,8 +654,8 @@ async function main() {
   const journal = new Journal({
     current: currentFlake,
     grow(id) {
-      if (skyMode) {
-        location.href = `${location.pathname}#${id}`; // the demo regrows it; the sky panel would not match
+      if (skyMode || mapMode) {
+        location.href = `${location.pathname}#${id}`; // the demo regrows it; the sky panel or the map would not match
         return;
       }
       const f = parseHash(id);
@@ -708,7 +712,7 @@ async function main() {
     void journal.pin(
       place ? `Sky over ${place}, ${dayText}` : steer ? 'Steered' : 'Random',
       describeFlake(),
-      place ? `${place}, ${dayText}` : rim ? ANCHORS[rim].label : 'Snowflake',
+      place ? `${place}, ${dayText}` : rim ? regimeLabel(rim) : 'Snowflake',
     );
   };
   pinBtn.onclick = (e) => {
@@ -731,6 +735,7 @@ async function main() {
   };
   window.addEventListener('keydown', (e) => {
     if (puzzleMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
+    if (mapMode && !document.body.classList.contains('map-open')) return; // nothing to pin on the map itself
     if (e.key === 'p') pin();
     else if (e.key === 'j') journal.toggle();
     else if (e.key === 'Escape' && journal.open) journal.close();
@@ -833,6 +838,44 @@ async function main() {
       },
       query,
     );
+  } else if (mapMode) {
+    const mapHost: Parameters<typeof initMap>[0] = {
+        backend: engine.name,
+        async growTile(seed, code, n, px) {
+          paused = true;
+          start(seed, false, n, Array(BUCKETS).fill(code));
+          while (!engine.latestStats.done) await engine.frame(1024, { ...view(), fade: 0 });
+          // Sharp and plain: no tilted focus or bokeh, so neighbouring cells compare.
+          const look = { ...recipe.look, dof: 0, bokeh: 0 };
+          const aspect = canvas.width / Math.max(1, canvas.height);
+          const long = Math.ceil(px * Math.max(aspect, 1 / aspect));
+          const bmp = await createImageBitmap(await engine.exportPNG({ ...fullView(), look }, long));
+          const s = Math.min(bmp.width, bmp.height);
+          const sq = await createImageBitmap(bmp, (bmp.width - s) >> 1, (bmp.height - s) >> 1, s, s, {
+            resizeWidth: px,
+            resizeHeight: px,
+            resizeQuality: 'high',
+          });
+          bmp.close();
+          return sq;
+        },
+        open(seed, code) {
+          start(seed, false, newFlakeN(), Array(BUCKETS).fill(code));
+          paused = false;
+          phase = 'fadeIn';
+          phaseStart = performance.now();
+        },
+        close() {
+          paused = true;
+          setUntil(0);
+        },
+        link: () => `${location.pathname}#${flakeId()}`,
+        async save(blob, name) {
+          const done = await savePNG(blob, name);
+          if (done) toast(done);
+        },
+      };
+    initMap(mapHost, query);
   } else if (linked) start(linked.seed, false, linked.n, linked.path);
   else start(randomSeed(), false);
 

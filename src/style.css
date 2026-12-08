@@ -896,3 +896,91 @@ body.puzzle #journal-btn {
     visibility: hidden;
   }
 }
+
+/* Morphology map (?map, src/map.ts): the grid covers the page; a cell opens full size on the canvas. */
+#map {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #02040a;
+  z-index: 1;
+}
+#map-canvas {
+  display: block;
+  width: 100%;
+  flex: 1;
+  cursor: crosshair;
+  touch-action: none;
+}
+#map-box {
+  position: fixed;
+  display: none;
+  border: 1px solid rgba(220, 235, 255, 0.8);
+  background: rgba(160, 190, 220, 0.1);
+  pointer-events: none;
+  z-index: 2;
+}
+#map-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  color: #cfe0f0;
+  font-size: 12px;
+}
+#map-bar .m-status {
+  flex: 1;
+  min-width: 0;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#map-bar button {
+  white-space: nowrap;
+}
+body.map-open #map {
+  display: none;
+}
+#map-detail {
+  position: fixed;
+  top: max(52px, calc(env(safe-area-inset-top) + 42px));
+  left: max(12px, env(safe-area-inset-left));
+  display: none;
+  align-items: center;
+  gap: 12px;
+  z-index: 2;
+}
+#map-detail a {
+  color: #9fb3c8;
+  font-size: 12px;
+}
+body.map-open #map-detail {
+  display: flex;
+}
+body.map #hud {
+  visibility: hidden;
+}
+body.map.map-open #hud {
+  visibility: visible;
+}
+body.map #view {
+  cursor: default;
+}
+body.map #back,
+body.map #next,
+body.map #auto,
+body.map #steer,
+body.map #detail {
+  display: none;
+}
+@media (max-width: 760px) {
+  #map-bar {
+    flex-wrap: wrap;
+  }
+  #map-bar .m-status {
+    flex-basis: 100%;
+  }
+}

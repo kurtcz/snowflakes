@@ -5,7 +5,7 @@
 // yet committed, so a live, steered flake and its regrowth from the link go
 // through exactly the same parameters at exactly the same radii.
 
-import { ANCHORS, REGIMES, T_RANGE, mulberry32, recipeFromSeed, type FlakeRecipe, type GrowthParams, type WeatherPoint } from './params';
+import { ANCHORS, T_RANGE, mulberry32, recipeFromSeed, type FlakeRecipe, type GrowthParams, type WeatherPoint } from './params';
 
 export const BUCKETS = 48;
 /** Buckets committed beyond the one the GPU is known to be in (hides readback lag). */
@@ -27,34 +27,76 @@ export function dequantize(c: Code): WeatherPoint {
   };
 }
 
-// Distance on the diagram in the units regimes vary over.
-const dist2 = (a: WeatherPoint, b: WeatherPoint) => ((a.t - b.t) / 4) ** 2 + ((a.s - b.s) / 0.25) ** 2;
+// Steered flakes climb a ladder of shapes, from a solid plate to a fern. One
+// family of parameters (Gravner & Griffeath's sectored plate) covers it: beta is
+// how hard a flat facet is to grow on. A high beta keeps the plate rung's growth
+// faceted, so it grows a hexagon from a seed and hexagonal plates on the tips of
+// arms already grown, as real crystals do (not by filling the notches between
+// the arms, which lie in the arms' vapour shadow). A lower beta lets the tips run
+// ahead of the facets, first as broad arms, then as branches. The fern rung
+// adds a little more vapour and a little less friction. Rungs blend in log space,
+// so every point between two rungs is a shape between them.
+const PLATE: GrowthParams = { rho: 0.8, beta: 2.6, alpha: 0.006, theta: 0.005, kappa: 0.05, mu: 0.015, gamma: 0.0001, sigma: 0 };
+export const SHAPES = [
+  { key: 'hexPlate', label: 'Hexagonal plate', at: { t: -20, s: 0.2 }, params: { ...PLATE, beta: 3.2 } },
+  { key: 'sectoredPlate', label: 'Sectored plate', at: { t: -11, s: 0.45 }, params: PLATE },
+  { key: 'stellarPlate', label: 'Stellar plate', at: { t: -19, s: 0.7 }, params: { ...PLATE, rho: 0.7, beta: 2.3 } },
+  { key: 'branchedStar', label: 'Branched star', at: { t: -13, s: 0.55 }, params: { ...PLATE, rho: 0.7, beta: 2.0 } },
+  { key: 'stellarDendrite', label: 'Stellar dendrite', at: { t: -15, s: 0.6 }, params: { ...PLATE, rho: 0.6, beta: 1.6 } },
+  {
+    key: 'fernDendrite',
+    label: 'Fern dendrite',
+    at: { t: -15, s: 0.9 },
+    params: { rho: 0.65, beta: 1.3, alpha: 0.08, theta: 0.025, kappa: 0.003, mu: 0.07, gamma: 0.00005, sigma: 0 },
+  },
+] as const;
+export type ShapeKey = (typeof SHAPES)[number]['key'];
+const TOP = SHAPES.length - 1;
+
+/** The warm band where real crystals grow as columns and needles, which a 2D lattice cannot. */
+export const COLUMN_BAND = [-9, -4] as const;
 
 /**
- * Growth parameters for a point on the diagram: a weighted geometric mean of
- * the regimes, weighted by closeness to each regime's anchor, so the parameters
- * change smoothly as the player drags.
+ * How far up the ladder the weather puts a flake (0 = hexagonal plate, 5 = fern),
+ * after the Nakaya diagram as Libbrecht draws it: branching rises with humidity
+ * at every temperature, fastest around −15 °C, where stellar dendrites and ferns
+ * grow near water saturation; towards −10 and −20 °C the same humidity gives
+ * plates and stellar plates; in the column band (about −4 to −9 °C) a flake
+ * stays a compact plate whatever the humidity.
  */
+export function branchiness(w: WeatherPoint): number {
+  const warm = Math.min(1, Math.max(0, (w.t + 10) / 8)); // 0 at −10 °C, 1 at −2 °C
+  const dendrite = 0.35 - 0.13 * warm + 0.65 * Math.exp(-(((w.t + 15) / 3.2) ** 2));
+  const columns = 1 - 0.75 * Math.exp(-(((w.t + 6.5) / 1.8) ** 2));
+  return Math.min(TOP, Math.max(0, 9 * (w.s - 0.18) * dendrite * columns));
+}
+
+/** Growth parameters for a point on the diagram: its place on the ladder, blended between rungs. */
 function weatherParams(w: WeatherPoint): GrowthParams {
-  const names = Object.keys(ANCHORS);
-  const weights = names.map((k) => Math.exp(-dist2(ANCHORS[k], w) * 2) + 1e-9);
-  const total = weights.reduce((a, b) => a + b, 0);
-  const mean = (key: keyof GrowthParams) =>
-    Math.exp(names.reduce((acc, k, i) => acc + Math.log(REGIMES[k][key]) * weights[i], 0) / total);
+  const b = branchiness(w);
+  const i = Math.min(TOP - 1, Math.floor(b));
+  const f = b - i;
+  const lo: GrowthParams = SHAPES[i].params;
+  const hi: GrowthParams = SHAPES[i + 1].params;
+  const mix = (key: keyof GrowthParams) => Math.exp(Math.log(lo[key]) * (1 - f) + Math.log(hi[key]) * f);
   return {
-    rho: mean('rho'),
-    beta: Math.max(1.02, mean('beta')),
-    alpha: mean('alpha'),
-    theta: mean('theta'),
-    kappa: mean('kappa'),
-    mu: mean('mu'),
-    gamma: mean('gamma'),
+    rho: mix('rho'),
+    beta: Math.max(1.02, mix('beta')),
+    alpha: mix('alpha'),
+    theta: mix('theta'),
+    kappa: mix('kappa'),
+    mu: mix('mu'),
+    gamma: mix('gamma'),
     sigma: 0, // no noise: steered flakes regrow exactly whatever the pauses
   };
 }
 
-export const nearestRegime = (w: WeatherPoint) =>
-  Object.keys(ANCHORS).reduce((best, k) => (dist2(ANCHORS[k], w) < dist2(ANCHORS[best], w) ? k : best));
+/** The shape the weather grows (by the rung it is nearest). */
+export const shapeAt = (w: WeatherPoint): ShapeKey => SHAPES[Math.round(branchiness(w))].key;
+
+/** A regime's name: a steered shape, or one of the random flakes' regimes. */
+export const regimeLabel = (key: string): string =>
+  SHAPES.find((s) => s.key === key)?.label ?? ANCHORS[key]?.label ?? key;
 
 /**
  * The table the GPU reads: per bucket (beta, alpha, theta, kappa), (mu, gamma, rho, 0).
@@ -84,6 +126,9 @@ export function bucketAhead(f: number): number {
  * most 4), as radius fractions. Decided bucket by bucket, so committing more of
  * the path never moves a ring already placed.
  */
+// Distance on the diagram, in the units the weather changes a flake over.
+const dist2 = (a: WeatherPoint, b: WeatherPoint) => ((a.t - b.t) / 4) ** 2 + ((a.s - b.s) / 0.25) ** 2;
+
 export function steerRings(codes: Code[]): number[] {
   const rings: number[] = [];
   let from = dequantize(codes[0]);
@@ -117,7 +162,7 @@ export function summary(codes: Code[]): { regime: string; w: WeatherPoint }[] {
   const out: { regime: string; w: WeatherPoint }[] = [];
   for (const c of codes) {
     const w = dequantize(c);
-    const regime = nearestRegime(w);
+    const regime = shapeAt(w);
     if (out.at(-1)?.regime !== regime) out.push({ regime, w });
   }
   return out.slice(0, 6);

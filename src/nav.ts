@@ -1,7 +1,7 @@
 // A switcher between the demo and the prototypes built on it, so each one stays
 // a click away. Prototypes are kept for coming back to, not as finished modes.
 
-export type Mode = 'demo' | 'puzzle' | 'sky';
+export type Mode = 'demo' | 'puzzle' | 'sky' | 'map';
 
 interface Entry {
   mode: Mode;
@@ -23,6 +23,12 @@ const ENTRIES: Entry[] = [
     label: "Today's flake",
     title: 'Prototype (idea 4): the flake growing in the cloud over a place today, from the forecast, and whether it reaches the ground',
     query: 'sky',
+  },
+  {
+    mode: 'map',
+    label: 'Morphology map',
+    title: 'Prototype (idea 9): the Nakaya diagram drawn with real flakes. Drag to zoom, click a cell to grow it full size',
+    query: 'map',
   },
 ];
 

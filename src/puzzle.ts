@@ -5,7 +5,7 @@
 // its own, before any similarity score is built?
 
 import { S_FULL, mulberry32, type WeatherPoint } from './params';
-import { BUCKETS, quantize, type Code } from './steer';
+import { BUCKETS, SHAPES, quantize, type Code, type ShapeKey } from './steer';
 
 /** What the puzzle needs from the app: growing steered flakes and pictures of them. */
 export interface PuzzleHost {
@@ -22,15 +22,17 @@ interface Region extends WeatherPoint {
   name: string;
 }
 
-// Five points whose constant weather grows clearly different flakes (checked by
-// eye at 384² on one seed): the alphabet a path is spelled in.
-export const REGIONS: Region[] = [
-  { key: 'F', name: 'Fern', t: -16, s: 0.65 },
-  { key: 'P', name: 'Plate', t: -12, s: 0.65 },
-  { key: 'T', name: 'Tipped arms', t: -10, s: 0.35 },
-  { key: 'L', name: 'Leafy arms', t: -16, s: 0.95 },
-  { key: 'B', name: 'Broad arms', t: -19, s: 0.35 },
+// Five points whose constant weather grows clearly different flakes: five rungs
+// of the steered shape ladder, at the spots the diagram marks them. The
+// alphabet a path is spelled in.
+const LETTERS: [string, ShapeKey, string][] = [
+  ['H', 'hexPlate', 'Plate'],
+  ['S', 'sectoredPlate', 'Sectored'],
+  ['P', 'stellarPlate', 'Stellar plate'],
+  ['D', 'stellarDendrite', 'Dendrite'],
+  ['F', 'fernDendrite', 'Fern'],
 ];
+export const REGIONS: Region[] = LETTERS.map(([key, shape, name]) => ({ key, name, ...SHAPES.find((x) => x.key === shape)!.at }));
 const MAX_WAYPOINTS = 3;
 
 /** Waypoints spread evenly over the radius: k waypoints hold BUCKETS / k buckets each. */

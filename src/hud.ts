@@ -2,8 +2,8 @@
 // that follows the crystal's growth from one stage's conditions to the next.
 // In Steer mode it grows into a pad: dragging sets the weather the flake grows in.
 
-import { ANCHORS, S_FULL, T_RANGE, waterSaturation, type FlakeRecipe, type WeatherPoint } from './params';
-import { BUCKETS, S_RANGE, dequantize, nearestRegime, padPath, type Code } from './steer';
+import { S_FULL, T_RANGE, waterSaturation, type FlakeRecipe, type WeatherPoint } from './params';
+import { BUCKETS, S_RANGE, SHAPES, dequantize, padPath, regimeLabel, shapeAt, type Code } from './steer';
 
 const W = 150;
 const H = 74;
@@ -26,8 +26,9 @@ const degrees = (t: number) => `${String(Math.round(t)).replace('-', '\u2212')}\
 // Vapour beyond ice saturation, in g/m³ (the diagram's own units).
 const humidity = (s: number) => `${(s * S_FULL).toFixed(2)}\u202fg/m³`;
 
-const describeWeather = (w: WeatherPoint) =>
-  `${ANCHORS[nearestRegime(w)].label} · ${degrees(w.t)} · humidity ${humidity(w.s)}`;
+// A random flake names its stage's regime; a steered one, the shape its weather grows.
+const describeWeather = (w: WeatherPoint, regime: string = shapeAt(w)) =>
+  `${regimeLabel(regime)} · ${degrees(w.t)} · humidity ${humidity(w.s)}`;
 
 export class WeatherHud {
   /** Called while the player drags on the pad (Steer mode only). */
@@ -79,9 +80,9 @@ export class WeatherHud {
     const hit = this.svg.appendChild(el('polyline', { points: arc.join(' '), class: 'saturation-hit' }));
     hit.appendChild(el('title', {})).textContent =
       'Water saturation: clouds sit near this line. Above it, only in the lab.';
-    for (const a of Object.values(ANCHORS)) {
+    for (const { at: a, label } of SHAPES) {
       const c = el('circle', { cx: x(a.t), cy: y(a.s), r: 1.6, class: 'anchor' });
-      c.appendChild(el('title', {})).textContent = a.label;
+      c.appendChild(el('title', {})).textContent = label;
       this.svg.appendChild(c);
     }
     this.trail = this.svg.appendChild(el('polyline', { class: 'trail' }));
@@ -137,8 +138,8 @@ export class WeatherHud {
     if (this.dragging) this.show(w);
   }
 
-  private show(w: WeatherPoint) {
-    const text = describeWeather(w);
+  private show(w: WeatherPoint, regime?: string) {
+    const text = describeWeather(w, regime);
     if (text !== this.shown) this.readout.textContent = this.shown = text;
   }
 
@@ -163,7 +164,7 @@ export class WeatherHud {
     this.done.setAttribute('points', pts.map(xy).join(' '));
     this.dot.setAttribute('cx', String(x(cur.t)));
     this.dot.setAttribute('cy', String(y(cur.s)));
-    if (!this.dragging) this.show(cur);
+    if (!this.dragging) this.show(cur, this.steered ? undefined : this.recipe?.regimes[pts.length - 1]);
   }
 
   // Same interpolation as the GPU (prepare.wgsl): bucket centres spread over the radius.

@@ -61,6 +61,19 @@ growth at the first point you have not set yet, so a live, steered flake and its
 regrowth from the link are identical. Steered flakes grow without noise, so the
 pauses cannot change them.
 
+Steered weather maps to shape as in Libbrecht's morphology diagram, on a ladder
+of six shapes from one family of parameters: hexagonal plate, sectored plate,
+stellar plate, branched star, stellar dendrite, fern dendrite (`SHAPES` in
+`src/steer.ts`). Branching rises with humidity at every temperature, fastest
+around −15 °C, where dendrites and ferns grow near water saturation; towards
+−10 and −20 °C the same humidity gives plates and stellar plates. Between −4 and
+−9 °C real crystals grow as columns and needles, which a 2D lattice cannot, so
+flakes there stay compact plates. The plate rung gets its shape from slow,
+faceted growth, so a branched flake that falls into plate weather grows plates
+on its tips, as real ones do, rather than filling in between its arms. Random flakes keep their own regimes, so seeds
+regrow as before; steered links made before December 2026, when the ladder
+replaced a blend of the six random-flake regimes, regrow differently.
+
 The bar under the weather line is the growth so far: it fills as the flake grows
 (a percentage of the final radius), and once growth stops its knob appears, to
 drag back and **rewind**. The crystal is shown as it was; drag to the right end
@@ -119,7 +132,8 @@ setting.
 
 `?puzzle` (or `?puzzle=<n>`): a prototype of Reverse the weather (idea A
 below), without a score. A target flake grows from a hidden path of two or three
-waypoints, each one of five weather regions (`src/puzzle.ts`). You spell the
+waypoints, each one of five weather regions: five rungs of the steered shape
+ladder, from plate to fern (`src/puzzle.ts`). You spell the
 path from the centre outwards and grow guesses, holding the target (or C) to
 show it in place of your flake. Without a number puzzle `n` is today's, counted
 from 1 January 2026; flakes grow at 384² unless `?n=` is given.
@@ -142,7 +156,9 @@ forecast as it was run, not observations. For each day it takes the hour with th
 deepest layer that is below freezing, humid enough for ice (humidity is given
 relative to water, so it is converted to vapour beyond ice saturation), and
 reaches −8 °C somewhere for ice to start. That layer, from its top down, becomes
-a steered flake's weather path. Air colder than −25 °C grows columns in nature,
+a steered flake's weather path, with each stretch of the fall given radius in
+proportion to its humidity: a crystal grows faster the more vapour there is, so
+the humid part of the fall makes most of the flake and a dry stretch only a rim. Air colder than −25 °C grows columns in nature,
 which the 2D model cannot, so a flake seeded up there starts its plate below
 it. Then the flake falls on: through more than 250 m of above-freezing air it
 melts and arrives as rain, or as freezing rain if the ground is below freezing
@@ -157,6 +173,23 @@ place is remembered. The seed (light and lens) comes from the place and the
 day, so everyone gets the same flake. Known limit: thunderstorm clouds are
 smaller than the forecast's grid, so the tropics rarely get a flake, though
 their storms are full of ice.
+
+`?map`: a prototype of the Morphology map (idea 9 below, `src/map.ts`). The
+Nakaya diagram drawn with real flakes: a grid of cells, warm air on the left,
+humidity up, each cell a steered flake held at that cell's weather all the way
+through, with the water-saturation arc dashed across and the column band (−4 to
+−9 °C) marked, where real crystals are columns and needles. The grid fits the window
+(3 to 16 columns). Cells grow one after another on a 256² lattice, coarse to
+fine (every fourth cell first, so the whole diagram shows early), not in one
+batched dispatch: about half a second each with WebGPU, most of it the
+PNG export, and longer for the plates along the bottom, whose faceted growth is
+slow. Small lattices branch less than large ones, so a cell grown full
+size (768²) shows more side branches than its tile. Drag a box to zoom in and regrow that region, down to 1 °C by
+0.05 g/m³ (where the weather path's steps make every cell alike); Back walks
+out again. Click a cell to grow it full size, with a link to open it in the
+demo. New light picks another seed (light and lens, shared by every cell), and
+Save poster saves the grid with its axes. The address
+(`&t=<warm>,<cold>&s=<low>,<high>&seed=<hex>`) holds the view.
 
 URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake, `?auto=1` cycle even from a link,
 `?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height.
@@ -220,12 +253,13 @@ Platform notes:
 - `src/shaders/post.wgsl` — depth of field, bloom, grain, tone map
 - `src/detail.ts` — lattice sizes, the GPU benchmark and the automatic choice
 - `src/params.ts` — seed → weather path, growth regimes and photographic look
-- `src/steer.ts` — Steer mode: the weather → parameter map, the path table and its link encoding
+- `src/steer.ts` — Steer mode: the shape ladder and weather → parameter map, the path table and its link encoding
 - `src/hud.ts` — the Nakaya diagram overlay (and the Steer pad)
 - `src/puzzle.ts` — the Reverse-the-weather prototype (`?puzzle`): regions, targets, its panel
 - `src/sky.ts` — the Today's-flake prototype (`?sky`): forecast to weather path, the fall, its panel
 - `src/journal.ts` — the journal of pinned flakes, its panel and the specimen card
 - `src/sound.ts` — the flake plays itself: notes from the weather at each radius, ring chimes
+- `src/map.ts` — the Morphology-map prototype (`?map`): the grid, zoom, its axes and poster
 - `src/nav.ts` — the switcher between the demo and the prototypes
 - `src/main.ts` — loop and UI
 - `src/platform.ts` — web vs. native differences: logging, Save, the Android bridge
@@ -237,8 +271,8 @@ Platform notes:
 
 Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
 and branch, without the time-lapse export), and so are the first half of C (the
-journal and specimen cards) and the second half of 3 (the flake plays itself). Ideas A and 4
-have prototypes (`?puzzle`, parked, and `?sky`); the rest are not built. The thread through them: a flake records the weather it fell
+journal and specimen cards) and the second half of 3 (the flake plays itself). Ideas A, 4 and 9
+have prototypes (`?puzzle`, parked, `?sky` and `?map`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
 ### Toys
@@ -349,7 +383,7 @@ its two halves differ a lot in cost.
 | 5 | **Reverse the weather** (A) | M | The only idea with a daily reason to come back, and it teaches the Nakaya diagram, but the prototype felt like guessing: a humid centre decides how the rim looks, so a path can't be read slot by slot (see A). Needs a fix for that before a similarity score is worth building. |
 | 6 | **The flake plays itself** (3, second half) *(built)* | S | Web Audio and the radius the GPU already reports are enough for notes pitched by radius and ring chimes. Turns watching into listening. |
 | 7 | **Songs as flakes** (3, first half) | S–M after steering | "What does this song look like as a snowflake?" is the most shareable question on the list. Analyse a song the user picks (or listen through the mic) into a weather path over the song's length: bass → temperature, loudness → supersaturation, so choruses grow branches and quiet passages grow plates. The path is plain data, so the link regrows the flake without the audio. Streaming apps can't be tapped, so it takes local files or the mic. |
-| 8 | **Morphology map** (9) | M | Makes the diagram tangible, and is beautiful as a poster. Needs many small lattices in one dispatch, which then also gives 7 and 10. |
+| 8 | **Morphology map** (9) | M | Makes the diagram tangible, and is beautiful as a poster. Prototyped (`?map`) with cells grown one at a time, which is fast enough for a 16×12 grid; many small lattices in one dispatch would still give 7 and 10. |
 | 9 | **Names as seeds** (5) | S | An afternoon's work, giftable. SVG/STL export for ornaments is extra and could come later. |
 | 10 | **Near twins** (10) | S after the map | A striking one-off demonstration, but little to come back for. |
 | 11 | **Bentley's camera** (D) | M | Reuses the render and the focus plane, but whether it is fun is unproven. Worth a quick prototype before committing. |

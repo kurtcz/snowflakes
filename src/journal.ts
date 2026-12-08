@@ -4,8 +4,8 @@
 // specimen card: the photograph, its name, the weather path on the Nakaya
 // diagram and the link, as one image.
 
-import { ANCHORS, S_FULL, T_RANGE, recipeFromSeed, seedFromString, waterSaturation, type WeatherPoint } from './params';
-import { decodePath, dequantize, padPath } from './steer';
+import { S_FULL, T_RANGE, recipeFromSeed, seedFromString, waterSaturation, type WeatherPoint } from './params';
+import { SHAPES, decodePath, dequantize, padPath } from './steer';
 
 const KEY = 'snowflakes.journal.v1';
 
@@ -451,7 +451,7 @@ function drawDiagram(g: CanvasRenderingContext2D, path: WeatherPoint[], b: { x: 
   g.stroke();
   g.setLineDash([]);
   // The growth regimes.
-  for (const a of Object.values(ANCHORS)) {
+  for (const { at: a } of SHAPES) {
     g.fillStyle = 'rgba(160,190,220,0.5)';
     g.beginPath();
     g.arc(x(a.t), y(a.s), 4, 0, Math.PI * 2);
