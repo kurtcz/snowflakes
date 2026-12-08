@@ -191,7 +191,12 @@ export function recipeFromSeed(seed: number): FlakeRecipe {
   for (const s of stages) s.params.rho = rho;
   // A whisper of noise breaks perfect symmetry like real flakes.
   const sigma = rand() < 0.4 ? 0 : Math.exp(Math.log(1e-6) + rand() * Math.log(30)); // 1e-6 … 3e-5
-  for (const s of stages) s.params.sigma = sigma;
+  // Attachment thresholds near 1 (Branched star, β ≈ 1.06) amplify the noise
+  // enormously: full-strength noise there tears arms off and bends them, so it
+  // is damped by how close the touchiest stage is to that edge.
+  const beta = Math.min(...stages.map((s) => s.params.beta));
+  const calm = Math.min(1, Math.max(0, (beta - 1) / 0.5)) ** 2;
+  for (const s of stages) s.params.sigma = sigma * calm;
 
   // Mostly cool blue backlight; sometimes the warm amber of darkfield photos.
   const hue = rand() < 0.25 ? Math.PI + (rand() * 2 - 1) * 0.25 : (rand() * 2 - 1) * 0.35;
