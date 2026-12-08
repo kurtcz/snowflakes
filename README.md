@@ -41,9 +41,20 @@ serves the build locally.
 Space / click / **New**: next flake · **Auto**: cycle automatically ·
 S / **Save**: high-resolution PNG (4096 px long side) · **Share**: the system
 share sheet (with a PNG where supported), otherwise copies the link ·
-← / → / **Back** or browser Back/Forward: walk through the flakes grown so far.
+← / → / **Back** or browser Back/Forward: walk through the flakes grown so far ·
+**Detail**: lattice size, Auto → Low (384) → Medium (512) → High (768) → Max
+(1024); regrows the current flake at the new size.
 
-URL options: `?n=1024` lattice size, `?auto=0` stay on one flake,
+Work grows roughly with the cube of the lattice size, so **Auto** measures the
+GPU first: a short benchmark (a few hundred ms, cached in `localStorage`) gives
+the cost per step and per simulated cell, and the largest size up to High whose
+median flake grows in about 12 s wins (`src/detail.ts`; the typical flake's
+size comes from `snow.profile()` in the console). Choosing Auto again
+re-measures. A flake is its seed plus its lattice: `#0e38eee1` grows at 768,
+`#0e38eee1/512` at 512, so links regrow the exact flake whatever the viewer's
+setting.
+
+URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake,
 `?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height.
 
 ## Native apps (Tauri)
@@ -103,6 +114,7 @@ Platform notes:
 - `src/shaders/height.wgsl` — state → render texture
 - `src/shaders/shade.wgsl` — ice + backlight shading to an HDR scene texture
 - `src/shaders/post.wgsl` — depth of field, bloom, grain, tone map
+- `src/detail.ts` — lattice sizes, the GPU benchmark and the automatic choice
 - `src/params.ts` — seed → weather path, growth regimes and photographic look
 - `src/hud.ts` — the Nakaya diagram overlay
 - `src/main.ts` — loop and UI

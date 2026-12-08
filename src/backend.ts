@@ -36,7 +36,15 @@ export const EMPTY_STATS: Stats = { radius: 0, done: false, doneStep: 0, rings: 
 
 export interface Backend {
   readonly name: 'WebGPU' | 'WebGL2';
+  /** Lattice size (n×n cells). */
   readonly n: number;
+  /** Reallocate the lattice at n×n (then reset; setRecipe again before growing). */
+  resize(n: number): void;
+  /**
+   * Time `steps` model steps (ms) with the simulation window sized for a crystal
+   * of `radius` cells. Needs a recipe; leaves the lattice dirty, so reset after.
+   */
+  benchmark(steps: number, radius: number): Promise<number>;
   /** Radius (in cells) at which the vapour reservoir starts. */
   readonly maxRadius: number;
   /** Model steps issued so far for this flake. */

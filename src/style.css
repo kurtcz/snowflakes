@@ -97,6 +97,10 @@ html, body {
   #controls {
     justify-content: flex-end;
     flex-wrap: wrap;
+    gap: 5px;
+  }
+  #controls button {
+    padding: 6px 10px;
   }
 }
 #info {

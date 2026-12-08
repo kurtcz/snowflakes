@@ -56,13 +56,13 @@ export async function createWebGPU(canvas: HTMLCanvasElement, n: number): Promis
 /** GPU snow crystal growth (Gravner–Griffeath) plus the photographic renderer. */
 export class WebGPUBackend implements Backend {
   readonly name = 'WebGPU';
-  readonly n: number;
+  n: number;
   onLost?: (reason: string) => void;
   step = 0;
 
   private device: GPUDevice;
   private context: GPUCanvasContext;
-  private state: GPUBuffer[];
+  private state!: GPUBuffer[];
   private recipeBuf: GPUBuffer;
   private curBuf: GPUBuffer;
   private argsBuf: GPUBuffer;
@@ -75,14 +75,16 @@ export class WebGPUBackend implements Backend {
   private lastStats: Stats = EMPTY_STATS;
   private diffusePipe: GPUComputePipeline;
   private attachPipe: GPUComputePipeline;
-  private simBG: GPUBindGroup[];
+  private simBG!: GPUBindGroup[];
+  private simLayout0: GPUBindGroupLayout;
+  private heightTex!: GPUTexture;
   private stepBG: GPUBindGroup;
   private heightPipe: GPUComputePipeline;
   private heightParams: GPUBuffer;
-  private heightBG: GPUBindGroup;
+  private heightBG!: GPUBindGroup;
   private shadePipe: GPURenderPipeline;
   private shadeBuf: GPUBuffer;
-  private shadeBG: GPUBindGroup;
+  private shadeBG!: GPUBindGroup;
   private postModule: GPUShaderModule;
   private postPipes = new Map<GPUTextureFormat, GPURenderPipeline>();
   private postLayout: GPUBindGroupLayout;
@@ -98,12 +100,7 @@ export class WebGPUBackend implements Backend {
     this.context = context;
     this.format = format;
     this.n = n;
-    const cells = n * n;
     const S = GPUBufferUsage;
-
-    this.state = [0, 1].map(() =>
-      device.createBuffer({ size: cells * 16, usage: S.STORAGE | S.COPY_DST | S.COPY_SRC }),
-    );
     this.recipeBuf = device.createBuffer({ size: 160, usage: S.UNIFORM | S.COPY_DST });
     this.curBuf = device.createBuffer({ size: 48, usage: S.STORAGE });
     this.argsBuf = device.createBuffer({ size: 12, usage: S.STORAGE | S.INDIRECT });
@@ -115,7 +112,7 @@ export class WebGPUBackend implements Backend {
     this.statsRead = device.createBuffer({ size: STATS_BYTES, usage: S.MAP_READ | S.COPY_DST });
 
     const simModule = device.createShaderModule({ code: commonCode + simCode });
-    const simLayout0 = device.createBindGroupLayout({
+    const simLayout0 = (this.simLayout0 = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
         { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -123,7 +120,7 @@ export class WebGPUBackend implements Backend {
         { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
       ],
-    });
+    }));
     const simLayout1 = device.createBindGroupLayout({
       entries: [
         {
@@ -142,21 +139,6 @@ export class WebGPUBackend implements Backend {
       layout: simPL,
       compute: { module: simModule, entryPoint: 'attachMelt' },
     });
-    this.simBG = [
-      [0, 1],
-      [1, 0],
-    ].map(([a, b]) =>
-      device.createBindGroup({
-        layout: simLayout0,
-        entries: [
-          { binding: 0, resource: { buffer: this.recipeBuf } },
-          { binding: 1, resource: { buffer: this.state[a] } },
-          { binding: 2, resource: { buffer: this.state[b] } },
-          { binding: 3, resource: { buffer: this.stats } },
-          { binding: 4, resource: { buffer: this.curBuf } },
-        ],
-      }),
-    );
     this.stepBG = device.createBindGroup({
       layout: simLayout1,
       entries: [{ binding: 0, resource: { buffer: this.stepBuf, size: 4 } }],
@@ -184,24 +166,10 @@ export class WebGPUBackend implements Backend {
       ],
     });
 
-    // Height texture.
-    const heightTex = device.createTexture({
-      size: [n, n],
-      format: 'rgba32float',
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-    });
     this.heightParams = device.createBuffer({ size: 16, usage: S.UNIFORM | S.COPY_DST });
     this.heightPipe = device.createComputePipeline({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: heightCode }), entryPoint: 'main' },
-    });
-    this.heightBG = device.createBindGroup({
-      layout: this.heightPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.heightParams } },
-        { binding: 1, resource: { buffer: this.state[0] } },
-        { binding: 2, resource: heightTex.createView() },
-      ],
     });
 
     // Shading pass: crystal + backlight to an HDR scene texture.
@@ -213,13 +181,6 @@ export class WebGPUBackend implements Backend {
       primitive: { topology: 'triangle-list' },
     });
     this.shadeBuf = device.createBuffer({ size: 64, usage: S.UNIFORM | S.COPY_DST });
-    this.shadeBG = device.createBindGroup({
-      layout: this.shadePipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.shadeBuf } },
-        { binding: 1, resource: heightTex.createView() },
-      ],
-    });
 
     // Post pass: lens + film to the output format.
     this.postModule = device.createShaderModule({ code: postCode });
@@ -237,6 +198,76 @@ export class WebGPUBackend implements Backend {
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
     });
+    this.allocLattice(n);
+  }
+
+  /** The lattice-sized resources: state buffers, height texture and what binds them. */
+  private allocLattice(n: number) {
+    const { device } = this;
+    this.state?.forEach((b) => b.destroy());
+    this.heightTex?.destroy();
+    this.n = n;
+    this.state = [0, 1].map(() =>
+      device.createBuffer({ size: n * n * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
+    );
+    this.simBG = [
+      [0, 1],
+      [1, 0],
+    ].map(([a, b]) =>
+      device.createBindGroup({
+        layout: this.simLayout0,
+        entries: [
+          { binding: 0, resource: { buffer: this.recipeBuf } },
+          { binding: 1, resource: { buffer: this.state[a] } },
+          { binding: 2, resource: { buffer: this.state[b] } },
+          { binding: 3, resource: { buffer: this.stats } },
+          { binding: 4, resource: { buffer: this.curBuf } },
+        ],
+      }),
+    );
+    this.heightTex = device.createTexture({
+      size: [n, n],
+      format: 'rgba32float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.heightBG = device.createBindGroup({
+      layout: this.heightPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.heightParams } },
+        { binding: 1, resource: { buffer: this.state[0] } },
+        { binding: 2, resource: this.heightTex.createView() },
+      ],
+    });
+    this.shadeBG = device.createBindGroup({
+      layout: this.shadePipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.shadeBuf } },
+        { binding: 1, resource: this.heightTex.createView() },
+      ],
+    });
+  }
+
+  resize(n: number): void {
+    if (n === this.n) return;
+    this.allocLattice(n);
+    this.reset(this.rho);
+  }
+
+  async benchmark(steps: number, radius: number): Promise<number> {
+    // Pretend the crystal already has this radius: prepare sizes the window from it.
+    const st = new Uint32Array(STATS_BYTES / 4);
+    st[0] = radius; // ST_RADIUS
+    st[9] = radius; // ST_LAST_R
+    this.device.queue.writeBuffer(this.stats, 0, st);
+    await this.device.queue.onSubmittedWorkDone();
+    const t0 = performance.now();
+    for (let done = 0; done < steps; done += MAX_STEPS_PER_FRAME) {
+      const enc = this.device.createCommandEncoder();
+      this.simulate(enc, Math.min(MAX_STEPS_PER_FRAME, steps - done));
+      this.device.queue.submit([enc.finish()]);
+    }
+    await this.device.queue.onSubmittedWorkDone();
+    return performance.now() - t0;
   }
 
   private postPipe(format: GPUTextureFormat): GPURenderPipeline {

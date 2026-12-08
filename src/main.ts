@@ -5,6 +5,19 @@ import { createWebGL2 } from './webgl';
 import { WeatherHud } from './hud';
 import { initPlatform, mobile, native, nativeShare, savePNG } from './platform';
 import {
+  DETAILS,
+  REFERENCE_N,
+  cachedSpeed,
+  detailName,
+  estimateSeconds,
+  loadSetting,
+  measureGpu,
+  pickLattice,
+  saveSetting,
+  windowArea,
+  type DetailSetting,
+} from './detail';
+import {
   describeStage,
   randomSeed,
   recipeFromSeed,
@@ -36,20 +49,49 @@ async function main() {
   };
 
   const query = new URLSearchParams(location.search);
-  const n = Math.min(2048, Math.max(256, Number(query.get('n')) || 768));
-  // WebGPU where available; WebGL2 elsewhere (or with ?gl=1).
+  const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
+  // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
+  // "#0e38eee1/512" at 512.
+  const parseHash = (): { seed: number; n: number } | null => {
+    const [seedText, nText] = location.hash.slice(1).split('/');
+    const seed = seedFromString(seedText ?? '');
+    if (seed === null) return null;
+    const n = Number(nText);
+    return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N };
+  };
+  const linked = parseHash();
+
+  // Lattice for new flakes: ?n= overrides the Detail setting; "auto" is measured.
+  const queryN = query.has('n') ? clampN(Number(query.get('n')) || REFERENCE_N) : null;
+  let setting: DetailSetting = loadSetting();
+  let autoN: number | null = null;
+  const newFlakeN = () => queryN ?? (setting === 'auto' ? (autoN ?? REFERENCE_N) : setting);
+
+  // WebGPU where available; WebGL2 elsewhere (or with ?gl=1). Start small when a
+  // benchmark comes first: it measures per cell, at any size.
+  const firstN = linked?.n ?? queryN ?? (setting === 'auto' ? DETAILS[0].n : setting);
   let picked: Backend | null = null;
   try {
-    if (query.get('gl') !== '1') picked = await createWebGPU(canvas, n);
-    picked ??= createWebGL2(canvas, n);
+    if (query.get('gl') !== '1') picked = await createWebGPU(canvas, firstN);
+    picked ??= createWebGL2(canvas, firstN);
   } catch (err) {
     return fail(`${err instanceof Error ? err.message : err}`);
   }
   if (!picked) return fail('This browser supports neither WebGPU nor WebGL2 with float render targets.');
   const engine: Backend = picked;
-  console.info(`Snowflakes: ${engine.name} backend, ${n}×${n} lattice`);
   engine.onLost = (reason) => fail(`GPU context lost: ${reason}`);
-  const stopRadius = Math.floor(engine.maxRadius * 0.84);
+
+  const measure = async (fresh: boolean) => {
+    const speed = (!fresh && cachedSpeed(engine.name)) || (await measureGpu(engine));
+    autoN = pickLattice(speed);
+    const est = DETAILS.map((d) => `${d.n}: ${estimateSeconds(speed, d.n).toFixed(1)} s`).join(', ');
+    console.info(
+      `Snowflakes: ${speed.stepMs.toFixed(3)} ms/step + ${speed.cellNs.toFixed(3)} ns/cell; typical flake ${est}; auto → ${autoN}`,
+    );
+  };
+  if (setting === 'auto') await measure(false);
+  let stopRadius = 0;
+  console.info(`Snowflakes: ${engine.name} backend, ${newFlakeN()}×${newFlakeN()} lattice for new flakes`);
 
   let recipe: FlakeRecipe;
   let phase: Phase = 'fadeIn';
@@ -62,6 +104,7 @@ async function main() {
   // can arrive a frame or two late (Android, emulators) even on an idle GPU, so a
   // few may be in flight; the budget only shrinks when that queue is full.
   let inFlight = 0;
+  let paused = false; // while benchmarking
   let skipped = 0;
   let fade = 0;
   let time = 0;
@@ -71,9 +114,11 @@ async function main() {
   // Our position in this tab's history of grown flakes (browser Back/Forward walks it).
   const historyIndex = () => (history.state as { i?: number } | null)?.i ?? 0;
   const syncBack = () => (backBtn.disabled = historyIndex() === 0);
-  let pendingSeed: number | null = null;
+  let pending: { seed: number; n: number } | null = null;
 
-  const start = (seed: number, push: boolean) => {
+  const start = (seed: number, push: boolean, n = newFlakeN()) => {
+    if (n !== engine.n) engine.resize(n);
+    stopRadius = Math.floor(engine.maxRadius * 0.84);
     recipe = recipeFromSeed(seed);
     engine.reset(recipe.stages[0].params.rho);
     engine.setRecipe(
@@ -88,11 +133,14 @@ async function main() {
       },
     );
     hud.setRecipe(recipe);
-    const url = `${location.pathname}${location.search}#${seedToString(seed)}`;
+    const url = `${location.pathname}${location.search}#${flakeId()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
     syncBack();
   };
+
+  // The hash form of the current flake (seed, plus the lattice if not the reference).
+  const flakeId = () => seedToString(recipe.seed) + (engine.n === REFERENCE_N ? '' : `/${engine.n}`);
 
   const next = () => {
     if (phase === 'fadeOut') return;
@@ -116,6 +164,31 @@ async function main() {
     auto = !auto;
     syncAuto();
   };
+  // Detail: Auto → Low → Medium → High → Max → Auto. Regrows this flake at the new size.
+  const detailBtn = document.querySelector<HTMLButtonElement>('#detail')!;
+  const syncDetail = () => {
+    const n = newFlakeN();
+    detailBtn.textContent = `Detail: ${setting === 'auto' && queryN === null ? 'Auto' : detailName(n)}`;
+    detailBtn.title = `Lattice ${n}×${n}${setting === 'auto' ? ' (measured for this GPU)' : ''}; finer is slower`;
+  };
+  syncDetail();
+  detailBtn.onclick = async (e) => {
+    e.stopPropagation();
+    const order: DetailSetting[] = ['auto', ...DETAILS.map((d) => d.n)];
+    setting = order[(order.indexOf(setting) + 1) % order.length];
+    saveSetting(setting);
+    if (setting === 'auto') {
+      paused = true;
+      detailBtn.disabled = true;
+      await measure(true);
+      detailBtn.disabled = false;
+      paused = false;
+    }
+    syncDetail();
+    pending = { seed: recipe.seed, n: newFlakeN() };
+    if (paused || phase === 'fadeOut') return;
+    next();
+  };
   document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
   canvas.addEventListener('click', next);
   backBtn.onclick = (e) => {
@@ -129,11 +202,11 @@ async function main() {
   });
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
   window.addEventListener('popstate', () => {
-    const s = seedFromString(location.hash.slice(1));
-    if (s === null || (s === recipe.seed && phase !== 'fadeOut')) return;
+    const f = parseHash();
+    if (f === null || (f.seed === recipe.seed && f.n === engine.n && phase !== 'fadeOut')) return;
     if (history.state === null) history.replaceState({ i: 0 }, '');
     syncBack();
-    pendingSeed = s;
+    pending = f;
     if (phase === 'fadeOut') return;
     next();
   });
@@ -158,7 +231,7 @@ async function main() {
     saveBtn.disabled = true;
     try {
       const blob = await engine.exportPNG({ ...view(), fade: 1 });
-      const done = await savePNG(blob, `snowflake-${seedToString(recipe.seed)}.png`);
+      const done = await savePNG(blob, `snowflake-${flakeId().replace('/', '-')}.png`);
       if (done) toast(done);
     } catch (err) {
       if (native && mobile) toast((err as Error).message);
@@ -201,22 +274,22 @@ async function main() {
   const shareBtn = document.querySelector<HTMLButtonElement>('#share')!;
   shareBtn.onclick = async (e) => {
     e.stopPropagation();
-    const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${seedToString(recipe.seed)}` : '') : location.href;
-    const title = `Snowflake ${seedToString(recipe.seed)}`;
+    const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : location.href;
+    const title = `Snowflake ${flakeId()}`;
     const text = recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
     shareBtn.disabled = true;
     try {
       if (nativeShare) {
         const blob = await engine.exportPNG({ ...view(), fade: 1 }, 2048);
-        await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${seedToString(recipe.seed)}`, {
+        await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, {
           blob,
-          name: `snowflake-${seedToString(recipe.seed)}.png`,
+          name: `snowflake-${flakeId().replace('/', '-')}.png`,
         });
       } else if (navigator.share) {
-        let data: ShareData = url ? { title, text, url } : { title, text: `${text} · #${seedToString(recipe.seed)}` };
+        let data: ShareData = url ? { title, text, url } : { title, text: `${text} · #${flakeId()}` };
         if (navigator.canShare?.({ files: [new File([], 'x.png', { type: 'image/png' })] })) {
           const blob = await engine.exportPNG({ ...view(), fade: 1 }, 2048);
-          const file = new File([blob], `snowflake-${seedToString(recipe.seed)}.png`, { type: 'image/png' });
+          const file = new File([blob], `snowflake-${flakeId().replace('/', '-')}.png`, { type: 'image/png' });
           if (navigator.canShare({ ...data, files: [file] })) data = { ...data, files: [file] };
         }
         try {
@@ -227,7 +300,7 @@ async function main() {
           else if ((err as DOMException).name !== 'AbortError') throw err;
         }
       } else {
-        await copyText(url || `#${seedToString(recipe.seed)}`);
+        await copyText(url || `#${flakeId()}`);
         toast(url ? 'Link copied' : 'Seed copied');
       }
     } catch {
@@ -252,12 +325,40 @@ async function main() {
       await engine.frame(0, view());
       return engine.latestStats;
     },
+    // Calibration for detail.ts: grow flakes at the reference size, counting model
+    // steps and cells simulated (window area summed per step).
+    async profile(seeds = 5, chunk = 256) {
+      paused = true;
+      const runs: { seed: string; steps: number; cellSteps: number; s: number }[] = [];
+      try {
+        for (let i = 0; i < seeds; i++) {
+          start(randomSeed(), false, REFERENCE_N);
+          const t0 = performance.now();
+          let cellSteps = 0;
+          let last = 0;
+          while (!engine.latestStats.done) {
+            const r = engine.latestStats.radius;
+            await engine.frame(chunk, view());
+            cellSteps += windowArea(engine.n, engine.maxRadius, r) * (engine.step - last);
+            last = engine.step;
+          }
+          const steps = engine.latestStats.doneStep;
+          runs.push({ seed: seedToString(recipe.seed), steps, cellSteps, s: (performance.now() - t0) / 1000 });
+        }
+      } finally {
+        paused = false;
+      }
+      const median = (k: 'steps' | 'cellSteps') => runs.map((r) => r[k]).sort((a, b) => a - b)[runs.length >> 1];
+      return { runs, steps: median('steps'), cellSteps: median('cellSteps') };
+    },
   };
 
-  start(seedFromString(location.hash.slice(1)) ?? randomSeed(), false);
+  if (linked) start(linked.seed, false, linked.n);
+  else start(randomSeed(), false);
 
   const frame = (now: number) => {
     requestAnimationFrame(frame);
+    if (paused) return;
     if (inFlight >= MAX_IN_FLIGHT) {
       skipped++;
       return;
@@ -278,9 +379,9 @@ async function main() {
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS) {
-        if (pendingSeed !== null) start(pendingSeed, false);
+        if (pending !== null) start(pending.seed, false, pending.n);
         else start(randomSeed(), true);
-        pendingSeed = null;
+        pending = null;
         phase = 'fadeIn';
         phaseStart = now;
         fade = 0;
@@ -305,8 +406,9 @@ async function main() {
 
     hud.update(stats.radius / stopRadius);
     info.textContent =
-      `#${seedToString(recipe.seed)} · ${recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ')} · ` +
-      `step ${(stats.done ? stats.doneStep : engine.step).toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame · ${engine.name}`;
+      `#${flakeId()} · ${recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ')} · ` +
+      `step ${(stats.done ? stats.doneStep : engine.step).toLocaleString()} · r ${stats.radius}/${stopRadius} · ${stepsPerFrame}/frame · ` +
+      `${engine.n}² · ${engine.name}`;
   };
   requestAnimationFrame(frame);
 }

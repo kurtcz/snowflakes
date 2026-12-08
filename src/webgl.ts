@@ -66,7 +66,7 @@ export function createWebGL2(canvas: HTMLCanvasElement, n: number): WebGL2Backen
 
 export class WebGL2Backend implements Backend {
   readonly name = 'WebGL2';
-  readonly n: number;
+  n: number;
   step = 0;
   onLost?: (reason: string) => void;
 
@@ -176,6 +176,35 @@ export class WebGL2Backend implements Backend {
       u.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(prog, info.name)!);
     }
     return { prog, u };
+  }
+
+  resize(n: number): void {
+    if (n === this.n) return;
+    const { gl } = this;
+    for (const t of [...this.state, this.height]) this.freeTarget(t);
+    this.n = n;
+    this.state = [0, 1].map(() => this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST));
+    this.height = this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
+    this.recipe = null;
+    this.reset(this.rho);
+  }
+
+  async benchmark(steps: number, radius: number): Promise<number> {
+    const { gl } = this;
+    if (!this.recipe) throw new Error('benchmark needs a recipe');
+    // Pretend the crystal already has this radius: prepare sizes the window from it.
+    const ctrl = new Uint32Array(16);
+    ctrl[0] = radius;
+    gl.bindTexture(gl.TEXTURE_2D, this.ctrl[this.ctrlCur].tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2, 2, gl.RGBA_INTEGER, gl.UNSIGNED_INT, ctrl);
+    // Scissor bound: the crystal stays at `radius` (nothing grows in this window).
+    this.known = { radius, step: this.step + steps };
+    this.lastStats = EMPTY_STATS;
+    await this.finish();
+    const t0 = performance.now();
+    this.simulate(steps);
+    await this.finish();
+    return performance.now() - t0;
   }
 
   reset(rho: number): void {
