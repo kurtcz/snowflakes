@@ -102,14 +102,16 @@ export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]): ()
       menu.remove();
       button.setAttribute('aria-expanded', 'false');
       removeEventListener('pointerdown', onDown, true);
-      removeEventListener('resize', close);
+      removeEventListener('resize', place);
       if (openMenu === handle) openMenu = null;
     };
     const handle = { close, button };
     menu.addEventListener('keydown', onKey);
     menu.addEventListener('click', (e) => e.stopPropagation());
     addEventListener('pointerdown', onDown, true);
-    addEventListener('resize', close);
+    // A resize moves it rather than closing it: on phones the keyboard going away
+    // (after the message card's Done) resizes the window just as the menu reopens.
+    addEventListener('resize', place);
     button.setAttribute('aria-expanded', 'true');
     openMenu = handle;
     (entries.find((b) => b.getAttribute('aria-checked') === 'true' && !b.disabled) ?? entries.find((b) => !b.disabled))?.focus({

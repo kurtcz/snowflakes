@@ -556,9 +556,24 @@ async function main() {
   // Steer: the diagram becomes a pad; the next flake grows in the weather set there.
   const steerBtn = document.querySelector<HTMLButtonElement>('#steer')!;
   const autoBtn = document.querySelector<HTMLButtonElement>('#auto')!;
+  // Auto pauses (and shows off) while something needs the flake to stay: a Save
+  // or Share menu or the message card is open, a picture or video is being made,
+  // or a share sheet is up. When the last of them ends it comes back, and the
+  // flake gets its full hold again before the next one.
+  const holds = new Map<string, number>();
+  const autoHeld = () => holds.size > 0;
+  const holdAuto = (why: string, d: 1 | -1 | 0, on?: boolean) => {
+    const was = autoHeld();
+    const n = d ? (holds.get(why) ?? 0) + d : on ? 1 : 0;
+    if (n > 0) holds.set(why, n);
+    else holds.delete(why);
+    if (was && !autoHeld() && phase === 'holding') phaseStart = performance.now();
+    if (was !== autoHeld()) syncAuto();
+  };
   const syncAuto = () => {
-    setLabel(autoBtn, 'Auto', auto ? ': on' : ': off');
-    autoBtn.setAttribute('aria-pressed', String(auto));
+    const paused = auto && autoHeld();
+    setLabel(autoBtn, 'Auto', paused ? ': paused while saving or sharing' : auto ? ': on' : ': off');
+    autoBtn.setAttribute('aria-pressed', String(auto && !paused));
   };
   syncAuto();
   // Picking a flake to look at (history, the journal) stops Auto, and Steer won't turn it back on.
@@ -804,7 +819,18 @@ async function main() {
     if (native && mobile) toast((err as Error).message);
     else fail(`Export failed: ${err}`);
   };
-  const saveImage = async () => {
+  /** Saving or sharing holds Auto: the flake stays while it is being made and the dialog is up. */
+  const held =
+    <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      holdAuto('export', 1);
+      try {
+        return await f(...a);
+      } finally {
+        holdAuto('export', -1);
+      }
+    };
+  const saveImage = held(async () => {
     if (exporting) return;
     saveBtn.disabled = true;
     try {
@@ -816,7 +842,7 @@ async function main() {
     } finally {
       saveBtn.disabled = false;
     }
-  };
+  });
 
   // Video: the whole loop stops while frames are drawn off screen (the GPU and the
   // lattice are shared); a flake still growing is recorded once it has finished.
@@ -842,7 +868,39 @@ async function main() {
     shareBtn.title = busy ? 'Making the growth video: open to stop' : 'Send a link to this flake, with its picture or a video of its growth';
   };
   syncSave();
-  const keepVideo = async (video: Ready) => {
+  // A video takes a while and the app stands still meanwhile, so a card in the
+  // middle of the screen says what is happening, how far it is, and can stop it.
+  const exportBox = document.createElement('div');
+  exportBox.id = 'export-status';
+  exportBox.hidden = true;
+  exportBox.setAttribute('role', 'status');
+  const exportTitle = document.createElement('strong');
+  const exportBar = document.createElement('div');
+  exportBar.className = 'bar';
+  const exportFill = document.createElement('i');
+  exportBar.append(exportFill);
+  const exportDetail = document.createElement('small');
+  const exportStop = document.createElement('button');
+  exportStop.type = 'button';
+  exportStop.textContent = 'Stop';
+  exportStop.onclick = () => videoJob?.abort();
+  exportBox.append(exportTitle, exportBar, exportDetail, exportStop);
+  exportBox.addEventListener('click', (e) => e.stopPropagation());
+  exportBox.addEventListener('pointerdown', (e) => e.stopPropagation());
+  document.body.append(exportBox);
+  /** Show the card: `f` is the progress (0–1), or undefined while there is none to show. */
+  const showExport = (title: string, detail: string, f?: number, stoppable = true) => {
+    exportBox.hidden = false;
+    exportTitle.textContent = title;
+    exportDetail.textContent = detail;
+    exportBar.classList.toggle('waiting', f === undefined);
+    exportFill.style.width = `${Math.round((f ?? 0) * 100)}%`;
+    exportStop.hidden = !stoppable;
+  };
+  const hideExport = () => {
+    exportBox.hidden = true;
+  };
+  const keepVideo = held(async (video: Ready) => {
     const { blob, name, note, via } = video;
     try {
       const done = via === 'save' ? await saveFile(blob, name) : await shareExport(blob, name);
@@ -857,9 +915,9 @@ async function main() {
       } else exportFailed(err);
     }
     syncSave();
-  };
+  });
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const saveVideo = async (seconds: number, via: Via = 'save') => {
+  const saveVideo = held(async (seconds: number, via: Via = 'save') => {
     if (videoJob || exporting) return;
     if (!videoSupported()) {
       toast('This browser cannot record video (needs WebCodecs)');
@@ -882,14 +940,16 @@ async function main() {
     syncSave();
     try {
       // Wait for this flake to finish; a new flake (or a branch) cancels.
-      if (!engine.latestStats.done) toast('Recording starts when the flake has finished growing');
       while (!engine.latestStats.done || phase === 'fadeIn') {
         syncSave('Video: waiting…');
+        showExport('Waiting for the flake to grow', 'The video starts once it has finished');
         await sleep(100);
         if (job.signal.aborted || of !== lineage || phase === 'fadeOut') throw new DOMException('cancelled', 'AbortError');
       }
       exporting = true;
       syncSave('Video 0%');
+      const about = `${seconds} s · ${via === 'save' ? 'saved when ready' : 'the share sheet opens when ready'}`;
+      showExport('Making the video', about, 0);
       await new Promise((r) => requestAnimationFrame(r)); // let the label show
       const stats = engine.latestStats;
       const finalR = Math.max(2, stats.radius);
@@ -936,7 +996,10 @@ async function main() {
           signal: job.signal,
           audio,
           capture,
-          onProgress: (f) => syncSave(`Video ${Math.floor(f * 100)}%`),
+          onProgress: (f) => {
+            syncSave(`Video ${Math.floor(f * 100)}%`);
+            showExport(`Making the video · ${Math.floor(f * 100)}%`, about, f);
+          },
           frameView: (i, count) => {
             const t = (i / (count - 1)) * seconds;
             frameT = t;
@@ -949,6 +1012,7 @@ async function main() {
           },
         });
         exporting = false;
+        showExport(via === 'save' ? 'Saving the video…' : 'Opening the share sheet…', '', 1, false);
         await keepVideo({ blob, name, via, note: withSound ? undefined : 'no sound: this browser cannot encode audio' });
       } finally {
         offscreen.dispose();
@@ -959,11 +1023,12 @@ async function main() {
     } finally {
       exporting = false;
       videoJob = null;
+      hideExport();
       capture?.close().catch(() => {});
       phaseStart = performance.now(); // Auto shows the flake its full hold again
       syncSave();
     }
-  };
+  });
   const openMenu: Partial<Record<Via, () => void>> = {};
   const exportMenu =
     (via: Via) =>
@@ -999,6 +1064,16 @@ async function main() {
     };
   openMenu.save = dropdown(saveBtn, exportMenu('save'));
   openMenu.share = dropdown(shareBtn, exportMenu('share'));
+  const watchMenus = () =>
+    holdAuto(
+      'menu',
+      0,
+      saveBtn.getAttribute('aria-expanded') === 'true' ||
+        shareBtn.getAttribute('aria-expanded') === 'true' ||
+        !!document.querySelector('.message-card'),
+    );
+  new MutationObserver(watchMenus).observe(document.body, { childList: true });
+  for (const b of [saveBtn, shareBtn]) new MutationObserver(watchMenus).observe(b, { attributeFilter: ['aria-expanded'] });
   window.addEventListener('keydown', (e) => {
     if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // the map and the globe save their own pictures
     if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
@@ -1040,11 +1115,40 @@ async function main() {
     const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : mapMode ? shareLink(flakeId()) : location.href;
     return { url, title: `Snowflake ${flakeId()}`, text: describeFlake() };
   };
+  /**
+   * The Android app's share returns as soon as the sheet is up: wait until the page
+   * is shown and focused again (the sheet closed), so Auto keeps the flake meanwhile.
+   * If it never went away (no sheet came up), go on after a moment.
+   */
+  const sheetClosed = () =>
+    new Promise<void>((done) => {
+      let away = !document.hasFocus();
+      const blur = () => (away = true);
+      const back = () => {
+        // Android's sheet hides the page rather than taking the focus.
+        if (document.hidden) away = true;
+        if (!away || !document.hasFocus() || document.hidden) return;
+        removeEventListener('blur', blur);
+        removeEventListener('focus', back);
+        document.removeEventListener('visibilitychange', back);
+        done();
+      };
+      addEventListener('blur', blur);
+      addEventListener('focus', back);
+      document.addEventListener('visibilitychange', back);
+      setTimeout(() => {
+        if (!away) {
+          away = true;
+          back();
+        }
+      }, 1500);
+    });
   /** Send an export with the link; where files can't be shared, keep it and copy the link. */
   const shareExport = async (blob: Blob, name: string): Promise<string | null> => {
     const { url, title, text } = shareInfo();
     if (nativeShare) {
       await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, { blob, name });
+      await sheetClosed();
       return null;
     }
     const file = new File([blob], name, { type: blob.type || (name.endsWith('.mp4') ? 'video/mp4' : 'image/png') });
@@ -1065,18 +1169,20 @@ async function main() {
       return saved;
     }
   };
-  const sharePicture = async (withPicture: boolean) => {
+  const sharePicture = held(async (withPicture: boolean) => {
     const { url, title, text } = shareInfo();
     shareBtn.disabled = true;
     try {
       if (nativeShare && !withPicture) {
         await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`);
+        await sheetClosed();
       } else if (nativeShare) {
         const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
         await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, {
           blob,
           name: `snowflake-${flakeId().replace('/', '-')}.png`,
         });
+        await sheetClosed();
       } else if (withPicture) {
         const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
         try {
@@ -1103,7 +1209,7 @@ async function main() {
     } finally {
       shareBtn.disabled = false;
     }
-  };
+  });
 
   const describeFlake = () =>
     steer
@@ -1490,7 +1596,7 @@ async function main() {
       }
     } else if (phase === 'holding') {
       // The journal open (browsing, or naming a new pin) holds the flake too.
-      if (auto && !steering && until === 0 && !journal.open && t > HOLD_MS) next();
+      if (auto && !autoHeld() && !steering && until === 0 && !journal.open && t > HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {
