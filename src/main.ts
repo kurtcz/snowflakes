@@ -12,10 +12,12 @@ import {
   detailName,
   estimateSeconds,
   loadSetting,
+  loadSaver,
   loadTimeLimit,
   measureGpu,
   pickLattice,
   saveSetting,
+  saveSaver,
   saveTimeLimit,
   timeLimitName,
   windowArea,
@@ -65,6 +67,14 @@ import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from '.
 const HOLD_MS = 7000;
 const FADE_MS = 900;
 const MAX_IN_FLIGHT = 3;
+// Power: no more than ~60 draws a second (120 Hz screens would shade every flake
+// twice as often for nothing), and none at all while nothing on screen changes.
+const MIN_FRAME_MS = 1000 / 66;
+const SETTLE_FRAMES = MAX_IN_FLIGHT + 3;
+// Battery saver (detail.ts): ~30 draws a second, one frame in flight, and about
+// this much GPU time per frame (a quarter of it) spent growing the flake.
+const SAVER_FRAME_MS = 1000 / 33;
+const SAVER_GPU_MS = 8; // draws after a change, for late stats to arrive
 const STEER_PACE_MS = 220; // fastest a steered flake's path advances, per bucket
 // Part of a flake's definition: changing these changes every seed's shape.
 const MAX_STEPS = 120_000;
@@ -144,8 +154,10 @@ async function main() {
   const engine: Backend = picked;
   engine.onLost = (reason) => fail(`GPU context lost: ${reason}`);
 
+  let gpuSpeed = cachedSpeed(engine.name); // the battery saver's budget comes from it
   const measure = async (fresh: boolean) => {
     const speed = (!fresh && cachedSpeed(engine.name)) || (await measureGpu(engine));
+    gpuSpeed = speed;
     autoN = pickLattice(speed);
     const est = DETAILS.map((d) => `${d.n}: ${estimateSeconds(speed, d.n).toFixed(1)} s`).join(', ');
     console.info(
@@ -172,9 +184,23 @@ async function main() {
   // Time limit (detail.ts): seconds of growing before the flake is stopped where it is.
   // Only plain flakes: a live steered one waits on the player, and the prototypes need theirs whole.
   let timeLimit = loadTimeLimit();
+  let saver = loadSaver();
+  // Battery saver: model steps that fit SAVER_GPU_MS at the crystal's radius, from
+  // the measured GPU speed (detail.ts); a modest fixed budget if it was never measured.
+  const saverSteps = (radius: number) => {
+    const speed = gpuSpeed;
+    if (!speed) return 64;
+    const ms = speed.stepMs + windowArea(engine.n, engine.maxRadius, radius) * speed.cellNs * 1e-6;
+    return Math.max(8, Math.floor(SAVER_GPU_MS / Math.max(ms, 1e-4)));
+  };
   let growMs = 0; // time spent growing this flake
   let timedOut = false; // stopped by the time limit
   let lastFrame = 0;
+  let lastDraw = 0;
+  // Idle frames: when no steps are run, a frame is drawn only if what it would show
+  // changed (drawnKey), or for a few frames after growth or a new flake (settle).
+  let drawnKey = '';
+  let settle = SETTLE_FRAMES;
   // Frames submitted whose GPU work has not been confirmed finished. Fence results
   // can arrive a frame or two late (Android, emulators) even on an idle GPU, so a
   // few may be in flight; the budget only shrinks when that queue is full.
@@ -248,6 +274,7 @@ async function main() {
 
   const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[], size?: number) => {
     if (n !== engine.n) engine.resize(n);
+    settle = SETTLE_FRAMES;
     clearRewind();
     growMs = 0;
     timedOut = false;
@@ -406,6 +433,7 @@ async function main() {
     reach = null;
     growMs = 0;
     timedOut = false;
+    settle = SETTLE_FRAMES;
     hud.setSteered(codes);
     // The pad starts where the old path went next, for the player to move.
     handle = dequantize(old[k] ?? old[k - 1]);
@@ -576,7 +604,8 @@ async function main() {
     detailBtn.textContent = `Detail: ${setting === 'auto' && queryN === null ? 'Auto' : detailName(n)}`;
     detailBtn.title =
       `Lattice ${n}×${n}${setting === 'auto' ? ' (measured for this GPU)' : ''}; finer is slower` +
-      (timeLimit ? `. Growth stops after ${timeLimitName(timeLimit)}` : '');
+      (timeLimit ? `. Growth stops after ${timeLimitName(timeLimit)}` : '') +
+      (saver ? '. Battery saver: grows slower, keeps the device cool' : '');
   };
   syncDetail();
   const setDetail = async (to: DetailSetting) => {
@@ -618,6 +647,19 @@ async function main() {
       select: () => {
         timeLimit = sec;
         saveTimeLimit(sec);
+        syncDetail();
+      },
+    })),
+    { heading: 'Power' },
+    ...[false, true].map((on) => ({
+      label: on ? 'Battery saver' : 'Full speed',
+      title: on
+        ? 'Grow in short bursts at 30 fps: slower, but the phone or laptop stays cool'
+        : 'Grow as fast as the GPU allows',
+      checked: saver === on,
+      select: () => {
+        saver = on;
+        saveSaver(on);
         syncDetail();
       },
     })),
@@ -1316,13 +1358,16 @@ async function main() {
   let fpsStart = performance.now();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
-    if (paused || exporting) return;
-    if (inFlight >= MAX_IN_FLIGHT) {
+    if (paused || exporting) {
+      settle = SETTLE_FRAMES; // an export draws into the canvas too: draw again after
+      return;
+    }
+    if (now - lastDraw < (saver ? SAVER_FRAME_MS : MIN_FRAME_MS)) return;
+    if (inFlight >= (saver ? 1 : MAX_IN_FLIGHT)) {
       skipped++;
       return;
     }
     // Frames actually rendered per second, refreshed twice a second.
-    fpsFrames++;
     if (now - fpsStart >= 500) {
       fps = (fpsFrames * 1000) / (now - fpsStart);
       fpsFrames = 0;
@@ -1368,6 +1413,7 @@ async function main() {
     if (skipped > 0) stepsPerFrame = Math.max(8, Math.floor(stepsPerFrame * 0.8));
     else stepsPerFrame = Math.min(1024, Math.ceil(stepsPerFrame * 1.06));
     skipped = 0;
+    if (saver) stepsPerFrame = Math.min(stepsPerFrame, saverSteps(stats.radius));
 
     const grow = (phase === 'growing' || phase === 'fadeIn') && !stats.done && until === 0;
     if (grow) commitSteering(stats.radius, now);
@@ -1396,8 +1442,25 @@ async function main() {
       engine.setMaxSteps(stats.grown);
     }
     lastFrame = now;
-    inFlight++;
-    engine.frame(!grow || held ? 0 : stepsPerFrame, screenView()).then(() => inFlight--);
+    const steps = !grow || held ? 0 : stepsPerFrame;
+    const v = screenView();
+    // The film grain moves with time; a still picture keeps the grain it has.
+    const key = JSON.stringify({ ...v, time: 0, w: canvas.width, h: canvas.height, n: engine.n, s: stats.grown, r: stats.radius }, (_, x) =>
+      typeof x === 'bigint' ? x.toString() : x,
+    );
+    if (steps > 0 || key !== drawnKey) settle = SETTLE_FRAMES;
+    if (settle > 0) {
+      settle--;
+      drawnKey = key;
+      if (now - lastDraw > 250) {
+        fpsStart = now; // after an idle spell: count afresh
+        fpsFrames = 0;
+      }
+      lastDraw = now;
+      fpsFrames++;
+      inFlight++;
+      engine.frame(steps, v).then(() => inFlight--);
+    }
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
     if (phase !== 'fadeOut')
@@ -1412,13 +1475,14 @@ async function main() {
     infoFlake.textContent = describeFlake();
     const id = `#${shortId()}`;
     if (infoId.textContent !== id) infoId.textContent = id;
-    infoStats.textContent =
+    const statsText =
       ' · ' +
       (until
         ? `rewound to step ${until.toLocaleString()} of ${stats.grown.toLocaleString()} · r ${untilR}/${stopRadius} · `
         : `step ${stats.grown.toLocaleString()} · r ${stats.radius}/${stopRadius} · `) +
       `${stepsPerFrame}/frame · ` +
       `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps · ${engine.n}² · ${engine.name}`;
+    if (infoStats.textContent !== statsText) infoStats.textContent = statsText;
   };
   requestAnimationFrame(frame);
 }

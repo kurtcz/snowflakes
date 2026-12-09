@@ -140,3 +140,24 @@ export function saveTimeLimit(s: number) {
     // Private mode: the choice lasts for this page only.
   }
 }
+
+// Battery saver: the GPU grows the flake in short bursts (a few ms of work in each
+// 30 fps frame) instead of as fast as it can, so phones and laptops stay cool.
+// Flakes take longer; with a time limit they stop smaller.
+const SAVER_KEY = 'snowflakes.batterySaver';
+
+export function loadSaver(): boolean {
+  try {
+    return localStorage.getItem(SAVER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveSaver(on: boolean) {
+  try {
+    localStorage.setItem(SAVER_KEY, on ? '1' : '0');
+  } catch {
+    // Private mode: the choice lasts for this page only.
+  }
+}

@@ -81,6 +81,17 @@ export class FlakeSound {
     // Browsers differ in which events count as a gesture (Safari: not pointerdown).
     for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'touchend'])
       addEventListener(type, wake, { capture: true });
+    // A running context keeps the reverb working even in silence: let it sleep
+    // while the page is out of sight, and wake it when the page is back.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.sleep();
+      else if (this.on) this.ensure();
+    });
+  }
+
+  /** Suspend the audio (it is out of sight, or switched off). */
+  private sleep() {
+    if (this.ctx?.state === 'running') this.ctx.suspend().catch(() => {});
   }
 
   get enabled() {
@@ -118,6 +129,8 @@ export class FlakeSound {
       this.graph.out.gain.cancelScheduledValues(t);
       this.graph.out.gain.setTargetAtTime(on ? 0.5 : 0, t, 0.08);
     }
+    // Off: once the fade and the room's tail are done, stop the audio thread too.
+    if (!on) setTimeout(() => !this.on && this.sleep(), 4000);
     this.changed();
   }
 
