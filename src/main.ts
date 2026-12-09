@@ -222,13 +222,23 @@ async function main() {
   // Pause on the player keys: growth stops where it is until resumed or a new flake starts.
   let hold = false;
   let songPaused = () => false; // set once the music is wired up
+  let songFromFile = () => false; // likewise: the player keys play and pause a file
   const holdBtn = document.querySelector<HTMLButtonElement>('#hold')!;
   const syncHold = (growing: boolean) => {
     const pressed = String(hold || songPaused());
-    if (holdBtn.getAttribute('aria-pressed') !== pressed || !holdBtn.title) {
+    const title = songFromFile()
+      ? songPaused()
+        ? 'Play the song (Space): the flake grows on with it'
+        : 'Pause the song (Space): the flake pauses with it'
+      : hold
+        ? 'Resume growth (Space)'
+        : musicMode
+          ? 'Pause growth (Space): the flake stops taking in the sound'
+          : 'Pause growth (Space)';
+    if (holdBtn.getAttribute('aria-pressed') !== pressed || holdBtn.title !== title) {
       holdBtn.setAttribute('aria-pressed', pressed);
       holdBtn.setAttribute('aria-label', hold ? 'Resume growth' : 'Pause growth');
-      holdBtn.title = hold ? 'Resume growth (Space)' : 'Pause growth (Space)';
+      holdBtn.title = title;
     }
     if (holdBtn.disabled !== !growing) holdBtn.disabled = !growing;
   };
@@ -693,6 +703,7 @@ async function main() {
   spectrum.id = 'spectrum';
   spectrum.hidden = !musicMode;
   spectrum.setAttribute('aria-hidden', 'true');
+  spectrum.title = 'The sound heard now, bass on the left, treble on the right';
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
   fileInput.accept = 'audio/*';
@@ -703,9 +714,11 @@ async function main() {
     const state = !musicIn.active ? 'none' : musicIn.kind === 'file' && !musicIn.playing ? `${t} (paused)` : t;
     setLabel(musicBtn, 'Source', `: ${state}`);
     musicBtn.setAttribute('aria-pressed', String(musicIn.active));
-    musicBtn.title = musicIn.active
-      ? 'Growing from the sound: silence stops the flake (U)'
-      : 'Grow the flake from music, through the microphone or from a file (U)';
+    musicBtn.title =
+      (musicIn.active
+        ? 'Growing from the sound: silence stops the flake, louder grows it faster (U).'
+        : 'Pick the sound: the microphone or a song file from this device (U).') +
+      ' Treble makes the weather colder, bass warmer, loudness more humid, so loud passages branch and quiet ones stay plates';
   };
   // The flake listening so far stops where the sound left it.
   const endListening = () => {
@@ -723,6 +736,7 @@ async function main() {
   };
   musicIn.onChange = syncMusic;
   songPaused = () => music && musicIn.kind === 'file' && !musicIn.playing;
+  songFromFile = () => music && musicIn.kind === 'file';
   const listen = async (how: () => Promise<void>) => {
     if (!musicMode) return;
     try {
@@ -886,7 +900,10 @@ async function main() {
   const lightBtn = document.querySelector<HTMLButtonElement>('#light')!;
   const syncLight = () => {
     setLabel(lightBtn, 'Light', `: ${music && beatLight ? 'On the beat' : LIGHTS[light].label}`);
-    lightBtn.title = music && beatLight ? 'The light changes on the beat (L)' : `${LIGHTS[light].title} (L)`;
+    lightBtn.title =
+      music && beatLight
+        ? 'On the beat: the light changes on a beat every so often, and is not saved. Pick a light to keep one (L)'
+        : `${LIGHTS[light].title} (L)${music ? '. Pick On the beat to follow the music again' : ''}`;
     document.body.classList.toggle('bright', LIGHTS[light].key === 'frost');
   };
   syncLight();
@@ -921,7 +938,9 @@ async function main() {
     if (e.key === 'l' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) cycleLight();
   });
   about(document.querySelector<HTMLButtonElement>('#about')!);
-  document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
+  const nextBtn = document.querySelector<HTMLButtonElement>('#next')!;
+  nextBtn.onclick = next;
+  if (musicMode) nextBtn.title = 'New snowflake now (N). Otherwise one follows once a few more seconds of sound are heard after this one has grown';
   // With a song playing the player keys pause the song, which pauses the growth with it.
   const playPause = () => {
     if (music && musicIn.kind === 'file') musicIn.toggle();
@@ -1054,8 +1073,14 @@ async function main() {
     const busy = videoJob ? videoVia : null;
     saveBtn.textContent = (busy === 'save' && progress) || (readyVideo?.via === 'save' ? 'Save: video ready' : 'Save');
     shareBtn.textContent = (busy === 'share' && progress) || (readyVideo?.via === 'share' ? 'Share: video ready' : 'Share');
-    saveBtn.title = busy ? 'Making the growth video: open to stop' : 'Save a high-resolution PNG (S) or a video of the growth (V)';
-    shareBtn.title = busy ? 'Making the growth video: open to stop' : 'Send a link to this flake, with its picture or a video of its growth';
+    saveBtn.title = busy
+      ? 'Making the growth video: open to stop'
+      : `Save a high-resolution PNG (S) or a video of the growth (V)${musicMode ? ', in the plain view without the moving camera' : ''}`;
+    shareBtn.title = busy
+      ? 'Making the growth video: open to stop'
+      : musicMode
+        ? 'Send a link to this flake: it regrows the same flake in the Snowflakes tab, without the song'
+        : 'Send a link to this flake, with its picture or a video of its growth';
   };
   syncSave();
   // A video takes a while and the app stands still meanwhile, so a card in the
