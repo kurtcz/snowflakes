@@ -1441,3 +1441,14 @@ body.globe #hud {
     height: 88px;
   }
 }
+/* About card (src/about.ts): reuses the menu panel. */
+.menu.about {
+  padding: 12px 16px;
+  max-width: min(300px, calc(100vw - 16px));
+  gap: 4px;
+}
+.menu.about p {
+  margin: 0;
+  color: #b8c8d8;
+  font-size: 0.9em;
+}

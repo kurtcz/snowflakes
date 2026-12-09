@@ -53,6 +53,7 @@ import { Journal } from './journal';
 import { FlakeSound } from './sound';
 import { LIGHTS, loadLight, saveLight } from './light';
 import { closeMenus, dropdown } from './menu';
+import { about } from './about';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 
 const HOLD_MS = 7000;
@@ -571,6 +572,7 @@ async function main() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'l' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) cycleLight();
   });
+  about(document.querySelector<HTMLButtonElement>('#about')!);
   document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
   canvas.addEventListener('click', () => !prototype && next());
   backBtn.onclick = (e) => {
