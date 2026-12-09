@@ -104,6 +104,58 @@ export const todaysPuzzle = () => {
   return Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(2026, 0, 1)) / 86_400_000);
 };
 
+// Each puzzle's guesses are kept in localStorage, so they survive a restart: the
+// path and a small picture of what it grew (regrowing every guess would take too
+// long). Only the most recently played puzzles are kept.
+const GUESS_KEY = 'puzzle-guesses';
+const KEEP_PUZZLES = 60;
+const GUESS_THUMB = 160; // px: the list shows 56 px, sharp on a 3× screen
+/** Guesses per puzzle. The puzzle ends when it is solved or these run out. */
+export const MAX_GUESSES = 6;
+interface SavedGuess {
+  keys: string[];
+  thumb: string; // a JPEG data URL, '' when the picture couldn't be made
+}
+interface SavedPuzzle {
+  played: number; // when last guessed, ms since 1970: the oldest go first when trimming
+  guesses: SavedGuess[]; // oldest first
+}
+type GuessStore = Record<string, SavedPuzzle>;
+
+function loadGuessStore(): GuessStore {
+  try {
+    const v = JSON.parse(localStorage.getItem(GUESS_KEY) ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+function saveGuessStore(store: GuessStore) {
+  // Newest first; when storage is full, drop the oldest puzzles until it fits.
+  const entries = Object.entries(store).sort((a, b) => b[1].played - a[1].played).slice(0, KEEP_PUZZLES);
+  for (let keep = entries.length; keep > 0; keep--) {
+    try {
+      localStorage.setItem(GUESS_KEY, JSON.stringify(Object.fromEntries(entries.slice(0, keep))));
+      return;
+    } catch {
+      // Full.
+    }
+  }
+}
+async function guessThumb(blob: Blob): Promise<string> {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = c.height = GUESS_THUMB;
+    c.getContext('2d')!.drawImage(bmp, 0, 0, GUESS_THUMB, GUESS_THUMB);
+    bmp.close();
+    return c.toDataURL('image/jpeg', 0.82);
+  } catch (err) {
+    console.warn('Puzzle: no guess picture', err);
+    return '';
+  }
+}
+
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = '') => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -155,6 +207,31 @@ export function initPuzzle(host: PuzzleHost, first: number) {
     return u;
   };
 
+  /** A guess in the list, newest at the top; clicking it puts its path back in the slots. */
+  const addGuess = (keys: string[], pic: string) => {
+    const hit = keys.join() === answer.join();
+    const li = h('li');
+    li.title = 'Load this guess';
+    li.append(pic ? h('img', { src: pic, alt: '' }) : h('span', { class: 'p-nopic' }), ...keys.map(chip), h('span', { class: 'p-mark' }, hit ? '✓' : ''));
+    li.onclick = () => {
+      guess = [...keys];
+      cursor = Math.min(guess.length, answer.length - 1);
+      renderSlots();
+    };
+    guesses.prepend(li);
+    return hit;
+  };
+  const used = () => guesses.children.length;
+  /** Over once solved or out of guesses: no more guesses then. */
+  const over = () => solved || used() >= MAX_GUESSES;
+  /** The status line after a guess: how it went, or how the puzzle ended. */
+  const showProgress = () => {
+    const count = used();
+    if (solved) status.textContent = `Solved in ${count} ${count === 1 ? 'guess' : 'guesses'}.`;
+    else if (count >= MAX_GUESSES) status.replaceChildren(document.createTextNode('Out of guesses. The answer: '), ...answer.map(chip));
+    else status.textContent = `Guess ${count} of ${MAX_GUESSES}. Hold the target (or C) to compare.`;
+  };
+
   const chip = (key: string) => {
     const r = REGIONS.find((x) => x.key === key)!;
     const c = h('span', { class: 'p-chip', title: regionLabel(r) });
@@ -181,7 +258,7 @@ export function initPuzzle(host: PuzzleHost, first: number) {
       };
       slots.append(b);
     }
-    growBtn.disabled = busy || guess.length === 0;
+    growBtn.disabled = busy || guess.length === 0 || over();
   };
 
   const renderPalette = () => {
@@ -239,40 +316,43 @@ export function initPuzzle(host: PuzzleHost, first: number) {
       renderPalette();
     });
     await regionsReady;
+    if (n !== num) return; // another puzzle was asked for meanwhile
+    // This puzzle's earlier guesses, from before a restart too.
+    const saved = loadGuessStore()[n]?.guesses ?? [];
+    for (const g of saved.slice(0, MAX_GUESSES)) {
+      if (solved) break; // a solved puzzle ends with the guess that solved it
+      solved = addGuess(g.keys, g.thumb);
+    }
+    const last = saved.at(-1);
+    if (last) {
+      guess = [...last.keys];
+      cursor = Math.min(guess.length, answer.length - 1);
+    }
     status.textContent = 'Growing the target…';
     const src = keep(await host.growHidden(p.seed, pathCodes(answer)));
     targetImg.src = src;
     compare.src = src;
+    if (n !== num) return;
     setBusy(false, 'This is the target. Spell its weather, centre first, then grow a guess.');
+    if (saved.length) showProgress();
   };
 
   growBtn.onclick = async () => {
-    if (busy || guess.length === 0) return;
+    if (busy || guess.length === 0 || over()) return;
     const keys = [...guess];
     const p = puzzle(n);
     setBusy(true, `Growing ${keys.join(' → ')}…`);
     await host.grow(p.seed, pathCodes(keys));
-    const pic = keep(await host.snapshot(512));
-    const hit = keys.join() === answer.join();
-    const li = h('li');
-    li.title = 'Load this guess';
-    li.append(h('img', { src: pic, alt: '' }), ...keys.map(chip), h('span', { class: 'p-mark' }, hit ? '✓' : ''));
-    li.onclick = () => {
-      guess = [...keys];
-      cursor = Math.min(guess.length, answer.length - 1);
-      renderSlots();
-    };
-    guesses.prepend(li);
-    const count = guesses.children.length;
-    if (hit && !solved) solved = true;
-    setBusy(
-      false,
-      hit
-        ? `Solved in ${count} ${count === 1 ? 'guess' : 'guesses'}.`
-        : solved
-          ? 'Solved already: try other paths to see what else matches.'
-          : `Guess ${count}. Hold the target (or C) to compare.`,
-    );
+    const thumb = await guessThumb(await host.snapshot(512));
+    const hit = addGuess(keys, thumb);
+    const store = loadGuessStore();
+    const entry = (store[n] ??= { played: 0, guesses: [] });
+    entry.played = Date.now();
+    entry.guesses.push({ keys, thumb });
+    saveGuessStore(store);
+    solved = hit;
+    setBusy(false);
+    showProgress();
   };
 
   revealBtn.onclick = () => {

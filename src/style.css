@@ -847,9 +847,15 @@ body.puzzle #view {
 .p-guesses li:hover {
   background: rgba(160, 190, 220, 0.1);
 }
-.p-guesses li > img {
+.p-guesses li > img,
+.p-nopic {
   width: 56px;
   height: 56px;
+  flex: none;
+}
+.p-nopic {
+  border-radius: 6px;
+  background: rgba(160, 190, 220, 0.08);
 }
 .p-mark {
   margin-left: auto;
