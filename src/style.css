@@ -1965,3 +1965,52 @@ body.music #transport #sound,
 body.music #transport #back {
   display: none;
 }
+
+/* The bars slide off the screen while the flake is watched (src/idle.ts): after
+   a few still seconds with a mouse, or with H, and slide back in, quicker than
+   they went. Each part moves on its own, not #hud: a transform there would pin
+   #info, fixed at the top right on wide screens, to #hud instead of the window. */
+#modes,
+#hud::before,
+#left,
+#controls,
+#info {
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+body.calm #modes,
+body.calm #hud::before,
+body.calm #left,
+body.calm #controls,
+body.calm #info {
+  transition: transform 0.6s cubic-bezier(0.5, 0, 0.8, 0.4);
+}
+body.calm #modes {
+  transform: translateY(calc(-100% - 60px));
+}
+body.calm #hud::before {
+  transform: translateY(100%);
+}
+body.calm #left,
+body.calm #controls,
+body.calm #info {
+  transform: translateY(calc(100% + 90px));
+}
+/* #info goes up where it sits at the top right (see its rules above). */
+@media (min-width: 900px) {
+  body.calm:not(.sky):not(.fall):not(.journal-open) #info {
+    transform: translateY(calc(-100% - 60px));
+  }
+}
+@media (min-width: 1260px) {
+  body.calm.journal-open #info {
+    transform: translateY(calc(-100% - 60px));
+  }
+}
+body.calm #hud *,
+body.calm #modes,
+body.calm #modes * {
+  pointer-events: none;
+}
+body.calm #view {
+  cursor: none;
+}

@@ -61,6 +61,7 @@ import { LIGHTS, loadLight, otherLight, saveLight } from './light';
 import { closeMenus, dropdown, type MenuItem } from './menu';
 import { balanceRows } from './rows';
 import { about } from './about';
+import { initIdle } from './idle';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 import { prepareSoundCapture } from './audiorec';
 import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
@@ -1212,6 +1213,9 @@ async function main() {
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
     else if (e.key === 'ArrowRight') history.forward();
   });
+  // While a flake is watched, the bars fade (with a mouse) or hide with H. Not
+  // in the prototypes, whose panels and controls are what they are for.
+  if (!prototype) initIdle(() => steering || document.body.classList.contains('journal-open'));
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
   window.addEventListener('popstate', () => {
     if (prototype || musicMode) return;
