@@ -64,17 +64,27 @@ export class FlakeSound {
   private seed = 0;
   private root = 60;
   private wokeAt = -Infinity; // when a gesture last found the audio blocked
+  // In a browser, a stored "on" that autoplay refused waits for the speaker itself:
+  // a click elsewhere on the page doesn't start it.
+  private waiting = false;
+  private readonly gestureWakes: boolean;
   /** Called when the setting or the audio's state changes (to sync a button). */
   onChange: ((on: boolean, blocked: boolean) => void) | null = null;
 
   /** opts.defaultOn: on when the player has never set it (The Fall, the native apps). */
   constructor(opts: { defaultOn?: boolean } = {}) {
     if (opts.defaultOn && localStorage.getItem(STORAGE) === null) this.on = true;
+    // The Fall and the native apps start the sound on the first gesture anywhere;
+    // the browser's flake page only from the speaker.
+    this.gestureWakes = !!opts.defaultOn;
     // A stored "on" tries to start at once: it plays where the browser allows
-    // autoplay for the site, and otherwise waits, blocked, for the first gesture.
-    if (this.on) this.ensure();
+    // autoplay for the site, and otherwise waits, shown off, for a gesture.
+    if (this.on) {
+      this.ensure();
+      if (!this.gestureWakes && this.ctx && this.ctx.state !== 'running') this.waiting = true;
+    }
     const wake = () => {
-      if (!this.on) return;
+      if (!this.on || !this.gestureWakes) return;
       if (this.blocked) this.wokeAt = performance.now();
       this.ensure();
     };
@@ -98,18 +108,21 @@ export class FlakeSound {
     return this.on;
   }
 
-  /** On, but the browser hasn't let the audio start yet (autoplay rules). */
+  /** On, but not playing yet: the browser's autoplay rules, or waiting for the speaker. */
   get blocked() {
-    return this.on && this.ctx?.state !== 'running';
+    return this.on && (this.waiting || this.ctx?.state !== 'running');
   }
 
   /**
-   * The Sound button: while it reads "click to start" a press starts the audio
-   * rather than turning it off (the gesture's earlier events may already have
-   * started resuming it).
+   * The speaker (and M): while the sound is on but not playing yet, a press
+   * starts it rather than turning it off (the gesture's earlier events may
+   * already have started resuming it).
    */
   press() {
-    if (this.on && (this.blocked || performance.now() - this.wokeAt < 1000)) {
+    if (this.waiting) {
+      this.waiting = false;
+      this.ensure();
+    } else if (this.on && (this.blocked || performance.now() - this.wokeAt < 1000)) {
       this.wokeAt = -Infinity;
       this.ensure();
     } else this.set(!this.on);
@@ -231,7 +244,19 @@ export class FlakeSound {
       }
       // Phones: a shorter room (−42 dB where it is cut) halves the reverb's work.
       this.graph = buildGraph(ctx, this.on ? 0.5 : 0, mobile ? 2.2 : 3.2);
-      ctx.onstatechange = () => this.changed();
+      ctx.onstatechange = () => {
+        if (ctx.state === 'running' && this.waiting) {
+          // Running before any gesture: the site may autoplay, so it is simply on.
+          // Running after one (a click elsewhere let the load's resume through):
+          // back to sleep until the speaker is pressed.
+          if (navigator.userActivation?.hasBeenActive ?? true) {
+            ctx.suspend().catch(() => {});
+            return;
+          }
+          this.waiting = false;
+        }
+        this.changed();
+      };
       this.ctx = ctx;
     }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); // refused without a gesture

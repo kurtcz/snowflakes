@@ -382,7 +382,23 @@ body.sky #rewind, body.fall #rewind {
   #transport {
     position: absolute;
     right: max(14px, env(safe-area-inset-right));
+    margin-bottom: 10px; /* clear of the button bar below */
   }
+}
+/* Sound: waves when on, a cross when off. */
+#transport #sound .off,
+#transport #sound[aria-pressed='true'] .on {
+  display: inline;
+}
+#transport #sound .on,
+#transport #sound[aria-pressed='true'] .off {
+  display: none;
+}
+#transport #sound path:not(.spk) {
+  fill: none;
+}
+#transport #sound[aria-pressed='false'] {
+  opacity: 0.7;
 }
 #hold .pause {
   stroke-width: 3.6;
@@ -1284,7 +1300,9 @@ body.map.map-open #hud {
 body.map #view {
   cursor: default;
 }
-body.map #transport,
+body.map #back,
+body.map #hold,
+body.map #next,
 body.map #auto,
 body.map #steer,
 body.map #detail {

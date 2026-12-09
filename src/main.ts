@@ -216,7 +216,7 @@ async function main() {
     if (holdBtn.getAttribute('aria-pressed') !== pressed || !holdBtn.title) {
       holdBtn.setAttribute('aria-pressed', pressed);
       holdBtn.setAttribute('aria-label', hold ? 'Resume growth' : 'Pause growth');
-      holdBtn.title = hold ? 'Resume growth (K)' : 'Pause growth (K)';
+      holdBtn.title = hold ? 'Resume growth (Space)' : 'Pause growth (Space)';
     }
     if (holdBtn.disabled !== !growing) holdBtn.disabled = !growing;
   };
@@ -606,12 +606,15 @@ async function main() {
   };
 
   const soundBtn = document.querySelector<HTMLButtonElement>('#sound')!;
+  // The speaker shows what you hear: a stored "on" the browser hasn't let play
+  // yet shows off, and pressing it starts the sound.
   sound.onChange = (on, blocked) => {
-    soundBtn.setAttribute('aria-pressed', String(on));
-    soundBtn.textContent = blocked ? 'Sound: click to start' : 'Sound';
-    soundBtn.title = blocked
-      ? 'The browser holds the sound until you click or press a key on the page (M turns it off)'
-      : 'The flake plays itself as it grows (M)';
+    const playing = on && !blocked;
+    soundBtn.setAttribute('aria-pressed', String(playing));
+    soundBtn.setAttribute('aria-label', 'Sound');
+    soundBtn.title = playing
+      ? 'Sound on: the flake plays itself as it grows (M)'
+      : 'Sound off: the flake plays itself as it grows (M)';
   };
   sound.onChange(sound.enabled, sound.blocked);
   soundBtn.onclick = (e) => {
@@ -619,7 +622,7 @@ async function main() {
     sound.press();
   };
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'm' && !(e.target instanceof HTMLInputElement)) sound.set(!sound.enabled);
+    if (e.key === 'm' && !(e.target instanceof HTMLInputElement)) sound.press();
   });
 
   autoBtn.onclick = () => {
@@ -741,8 +744,13 @@ async function main() {
     if (e.key === 'b') branch();
     else if (e.key === 'Escape') setUntil(0);
     if (e.target instanceof HTMLInputElement) return;
-    if (e.key === ' ' || e.key === 'n') next();
-    else if (e.key === 'k' && !holdBtn.disabled) hold = !hold;
+    // Space plays and pauses, as in a player; once the flake is grown it starts
+    // the next one. N always starts the next.
+    if (e.key === ' ' || e.key === 'k') {
+      e.preventDefault();
+      if (holdBtn.disabled) next();
+      else hold = !hold;
+    } else if (e.key === 'n') next();
     else if (e.key === 'w') setSteering(!steering);
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
     else if (e.key === 'ArrowRight') history.forward();
