@@ -166,7 +166,9 @@ below), without a score. A target flake grows from a hidden path of two or three
 waypoints, each one of five weather regions: five rungs of the steered shape
 ladder, from plate to fern (`src/puzzle.ts`). You spell the
 path from the centre outwards and grow guesses, holding the target (or C) to
-show it in place of your flake. A puzzle ends when it is solved or after 6
+show it in place of your flake. A wrong guess shows a dot per slot, filled for
+each slot that holds the right region: filled dots come first, so they say how
+many, not which ones. A puzzle ends when it is solved or after 6
 guesses, which then shows the answer. Each puzzle's guesses (the path and a
 small picture) are kept in the browser's storage, so they survive a restart;
 the 60 most recently played puzzles are kept. Without a number puzzle `n` is today's, counted

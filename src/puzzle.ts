@@ -212,7 +212,19 @@ export function initPuzzle(host: PuzzleHost, first: number) {
     const hit = keys.join() === answer.join();
     const li = h('li');
     li.title = 'Load this guess';
-    li.append(pic ? h('img', { src: pic, alt: '' }) : h('span', { class: 'p-nopic' }), ...keys.map(chip), h('span', { class: 'p-mark' }, hit ? '✓' : ''));
+    // A wrong guess says how many slots hold the answer's region, not which ones.
+    const right = keys.filter((k, i) => answer[i] === k).length;
+    const mark = hit
+      ? h('span', { class: 'p-mark', title: 'Solved' }, '✓')
+      : h('span', {
+          class: 'p-mark p-dots',
+          role: 'img',
+          title: `${right} of ${answer.length} slots right`,
+          'aria-label': `${right} of ${answer.length} slots right`,
+        });
+    // Filled dots first, whichever slots are right: a count, not a position.
+    if (!hit) mark.append(...answer.map((_, i) => h('span', { class: i < right ? 'p-dot on' : 'p-dot' })));
+    li.append(pic ? h('img', { src: pic, alt: '' }) : h('span', { class: 'p-nopic' }), ...keys.map(chip), mark);
     li.onclick = () => {
       guess = [...keys];
       cursor = Math.min(guess.length, answer.length - 1);
@@ -228,7 +240,12 @@ export function initPuzzle(host: PuzzleHost, first: number) {
   const showProgress = () => {
     const count = used();
     if (solved) status.textContent = `Solved in ${count} ${count === 1 ? 'guess' : 'guesses'}.`;
-    else if (count >= MAX_GUESSES) status.replaceChildren(document.createTextNode('Out of guesses. The answer: '), ...answer.map(chip));
+    else if (count >= MAX_GUESSES) status.replaceChildren(
+        document.createTextNode('Out of guesses.'),
+        h('span', { class: 'p-break' }),
+        document.createTextNode('The answer: '),
+        ...answer.map(chip),
+      );
     else status.textContent = `Guess ${count} of ${MAX_GUESSES}. Hold the target (or C) to compare.`;
   };
 
