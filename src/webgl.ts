@@ -249,6 +249,12 @@ export class WebGL2Backend implements Backend {
     this.uploadRecipe();
   }
 
+  setMaxSteps(steps: number): void {
+    if (!this.recipe) return;
+    this.recipe.maxSteps = Math.max(1, Math.floor(steps));
+    this.uploadRecipe();
+  }
+
   private uploadRecipe(): void {
     const { gl } = this;
     const r = this.recipe!;

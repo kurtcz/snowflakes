@@ -85,6 +85,8 @@ export interface Backend {
   setRecipe(recipe: FlakeRecipe, ringRadii: number[], lim: GrowthLimits, steer?: SteerState): void;
   /** Commit more of a steered flake's path (and the rings it decided) while it grows. */
   setSteer(steer: SteerState, ringRadii: number[]): void;
+  /** Change the step limit while it grows (the time limit stops a flake with it). */
+  setMaxSteps(steps: number): void;
   /** Run `steps` model steps, then draw; resolves once the GPU has finished. */
   frame(steps: number, v: ViewParams): Promise<void>;
   /** Copy the state after every step issued so far; resolves once its stats are read back. */

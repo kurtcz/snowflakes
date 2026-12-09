@@ -355,6 +355,12 @@ export class WebGPUBackend implements Backend {
     this.uploadRecipe();
   }
 
+  setMaxSteps(steps: number): void {
+    if (!this.recipe) return;
+    this.recipe.maxSteps = Math.max(1, Math.floor(steps));
+    this.uploadRecipe();
+  }
+
   private recipe: RecipeUniforms | null = null;
 
   private uploadRecipe(): void {

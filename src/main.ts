@@ -7,13 +7,17 @@ import { initPlatform, mobile, native, nativeShare, saveFile } from './platform'
 import {
   DETAILS,
   REFERENCE_N,
+  TIME_LIMITS,
   cachedSpeed,
   detailName,
   estimateSeconds,
   loadSetting,
+  loadTimeLimit,
   measureGpu,
   pickLattice,
   saveSetting,
+  saveTimeLimit,
+  timeLimitName,
   windowArea,
   type DetailSetting,
 } from './detail';
@@ -164,6 +168,12 @@ async function main() {
   let rime = Math.min(1, Math.max(0, Number(query.get('rime')) || 0));
   let flying = false; // The Fall: the live flake is drawn as you, dark field over the sky
   let stepsPerFrame = 64;
+  // Time limit (detail.ts): seconds of growing before the flake is stopped where it is.
+  // Only plain flakes: a live steered one waits on the player, and the prototypes need theirs whole.
+  let timeLimit = loadTimeLimit();
+  let growMs = 0; // time spent growing this flake
+  let timedOut = false; // stopped by the time limit
+  let lastFrame = 0;
   // Frames submitted whose GPU work has not been confirmed finished. Fence results
   // can arrive a frame or two late (Android, emulators) even on an idle GPU, so a
   // few may be in flight; the budget only shrinks when that queue is full.
@@ -238,6 +248,8 @@ async function main() {
   const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[], size?: number) => {
     if (n !== engine.n) engine.resize(n);
     clearRewind();
+    growMs = 0;
+    timedOut = false;
     stopRadius = Math.floor(engine.maxRadius * 0.84);
     limits = {
       limitR: stopRadius,
@@ -348,7 +360,9 @@ async function main() {
     const text = until
       ? `rewound to ${pct}`
       : stats.done
-        ? 'drag back to rewind'
+        ? timedOut
+          ? 'time limit · drag back to rewind'
+          : 'drag back to rewind'
         : r >= stopRadius
           ? 'finishing…'
           : `growing · ${pct}`;
@@ -383,11 +397,14 @@ async function main() {
     if (from) {
       engine.restore(from);
       engine.setSteer(steerState(codes), steerRingRadii(codes));
+      engine.setMaxSteps(limits.maxSteps); // a flake stopped by the time limit grows on
     } else {
       engine.reset(recipe.stages[0].params.rho);
       engine.setRecipe(recipe, steerRingRadii(codes), limits, steerState(codes));
     }
     reach = null;
+    growMs = 0;
+    timedOut = false;
     hud.setSteered(codes);
     // The pad starts where the old path went next, for the player to move.
     handle = dequantize(old[k] ?? old[k - 1]);
@@ -556,7 +573,9 @@ async function main() {
   const syncDetail = () => {
     const n = newFlakeN();
     detailBtn.textContent = `Detail: ${setting === 'auto' && queryN === null ? 'Auto' : detailName(n)}`;
-    detailBtn.title = `Lattice ${n}×${n}${setting === 'auto' ? ' (measured for this GPU)' : ''}; finer is slower`;
+    detailBtn.title =
+      `Lattice ${n}×${n}${setting === 'auto' ? ' (measured for this GPU)' : ''}; finer is slower` +
+      (timeLimit ? `. Growth stops after ${timeLimitName(timeLimit)}` : '');
   };
   syncDetail();
   const setDetail = async (to: DetailSetting) => {
@@ -589,6 +608,17 @@ async function main() {
       hint: `${d.n}²`,
       checked: setting === d.n,
       select: () => void setDetail(d.n),
+    })),
+    { heading: 'Time limit' },
+    ...TIME_LIMITS.map((sec) => ({
+      label: timeLimitName(sec),
+      title: sec ? `Stop growing after ${timeLimitName(sec)}, at whatever size the flake has reached` : 'Grow every flake to full size',
+      checked: timeLimit === sec,
+      select: () => {
+        timeLimit = sec;
+        saveTimeLimit(sec);
+        syncDetail();
+      },
     })),
   ]);
   // Light: Photo, Dark field, Rheinberg or Frosted (L steps through them). Only the shading changes.
@@ -1350,6 +1380,15 @@ async function main() {
     // times a second (its spin and fading are CSS), with no steps while growth
     // waits for the next committed bucket: the flight keeps its frame rate on slow GPUs.
     const held = flying && steer?.live && bucketAhead(stats.radius / stopRadius) >= steer.codes.length;
+    // Time limit: count time spent growing, frames skipped for a busy GPU included
+    // (a background tab's gap is not growth), then stop at the steps grown so far;
+    // the GPU freezes the flake at its next step.
+    if (grow && !steer?.live) growMs += Math.min(1000, now - lastFrame);
+    if (grow && !prototype && !steer?.live && !timedOut && timeLimit && growMs > timeLimit * 1000) {
+      timedOut = true;
+      engine.setMaxSteps(stats.grown);
+    }
+    lastFrame = now;
     inFlight++;
     engine.frame(!grow || held ? 0 : stepsPerFrame, screenView()).then(() => inFlight--);
 
