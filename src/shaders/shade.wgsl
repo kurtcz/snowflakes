@@ -15,11 +15,12 @@ struct View {
   bokeh: f32,    // out-of-focus highlight strength
   ringW: f32,    // growth ridge height
   rings: vec4f,  // attach steps of growth transitions (0 = unused)
-  extra: vec4f,  // x: light (0 photograph, 1 dark field, 2 Rheinberg, 3 frosted glass), y: rime (0–1), zw: flake centre (screen units, y up)
+  extra: vec4f,  // x: light (0 photograph, 1 dark field, 2 Rheinberg, 3 frosted glass, 4 glacier), y: rime (0–1), zw: flake centre (screen units, y up)
 };
 
 @group(0) @binding(0) var<uniform> V: View;
 @group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var dist: texture_2d<f32>; // dist.wgsl: z = cells to the edge (Glacier light only)
 
 struct VsOut {
   @builtin(position) pos: vec4f,
@@ -52,6 +53,25 @@ fn sampleFlake(p: vec2f) -> vec4f {
   }
   return texel(b + vec2i(1, 1)) * (f.x + f.y - 1.0) + texel(b + vec2i(0, 1)) * (1.0 - f.x)
     + texel(b + vec2i(1, 0)) * (1.0 - f.y);
+}
+
+fn distTexel(c: vec2i) -> f32 {
+  let n = i32(V.n);
+  return textureLoad(dist, clamp(c, vec2i(0), vec2i(n - 1)), 0).z;
+}
+
+// Distance to the crystal's edge, in cells, interpolated as sampleFlake.
+fn sampleDist(p: vec2f) -> f32 {
+  let r = p.y / 0.8660254;
+  let q = p.x - 0.5 * r;
+  let a = vec2f(q, r) + vec2f(floor(V.n * 0.5));
+  let b = vec2i(floor(a));
+  let f = a - floor(a);
+  if (f.x + f.y < 1.0) {
+    return distTexel(b) * (1.0 - f.x - f.y) + distTexel(b + vec2i(1, 0)) * f.x + distTexel(b + vec2i(0, 1)) * f.y;
+  }
+  return distTexel(b + vec2i(1, 1)) * (f.x + f.y - 1.0) + distTexel(b + vec2i(0, 1)) * (1.0 - f.x)
+    + distTexel(b + vec2i(1, 0)) * (1.0 - f.y);
 }
 
 // Growth rings: where the crystal's growth conditions changed, the front left a
@@ -134,6 +154,75 @@ fn lightMode() -> i32 {
   return i32(V.extra.x + 0.5);
 }
 
+// ---- Glacier light: the flake as clear ice in front of a pale sky-blue backlight. ----
+// The ice has no colour of its own: it shows the backlight bent by its surface,
+// a little deeper and more saturated, and a low light from below catches the
+// rounded edges on one side and shades them on the other.
+
+// The backlight as display values (what ends up on screen), lower left to upper right.
+fn glacierSkyD(q: vec2f) -> vec3f {
+  let t = clamp(0.5 + 0.2 * (q.x + q.y), 0.0, 1.0);
+  let lo = hueRot(vec3f(0.25, 0.44, 0.54), V.hue * 0.08);
+  let hi = hueRot(vec3f(0.64, 0.83, 0.89), V.hue * 0.08);
+  return mix(lo, hi, t);
+}
+
+// A display value to the scene value that post.wgsl's tone map turns back into it.
+fn toScene(d: vec3f) -> vec3f {
+  let t = pow(clamp(d, vec3f(0.0), vec3f(0.97)), vec3f(1.1));
+  return t / (1.0 - 0.6 * t);
+}
+
+// Bevel width in cells: the same share of the lattice at every detail level.
+fn glacierBevel() -> f32 {
+  return V.n * 0.009;
+}
+
+// Height in units of the bevel: a quarter circle up from the edge, flat beyond the
+// bevel, so arms are rounded with a crease down the middle and plates have rounded rims.
+// The outline comes from coverage, as in surf(): smooth where the distance field's
+// zero line would step along the lattice. The distance rounds the body further in,
+// and mass adds the thickness detail the other lights show.
+fn glacierSurf(p: vec2f) -> f32 {
+  let s = sampleFlake(p);
+  let x = clamp((sampleDist(p) + 0.5) / glacierBevel(), 0.0, 1.0);
+  let rim = smoothstep(0.05, 0.8, s.a);
+  let ridge = ridges(s.g) * V.ringW * smoothstep(0.75, 1.0, s.a);
+  let body = sqrt(1.0 - (1.0 - x) * (1.0 - x));
+  return (body + 0.5 * min(s.r / V.massRef, 2.0) + 0.3 * ridge + 0.5 * rimeAt(p)) * rim;
+}
+
+fn glacierShade(q: vec2f, p: vec2f, px: f32, s: vec4f) -> vec3f {
+  let e = max(px, 0.55);
+  let h = glacierSurf(p);
+  let gp = vec2f(glacierSurf(p + vec2f(e, 0.0)) - glacierSurf(p - vec2f(e, 0.0)),
+                 glacierSurf(p + vec2f(0.0, e)) - glacierSurf(p - vec2f(0.0, e))) / (2.0 * e);
+  // Back to screen axes, so the light stays put when the flake turns.
+  let cr = cos(V.rot);
+  let sr = sin(V.rot);
+  let g = vec2f(cr * gp.x + sr * gp.y, -sr * gp.x + cr * gp.y) * glacierBevel() * 0.5;
+  let nrm = normalize(vec3f(-g, 1.0));
+
+  // Refraction: thicker ice bends the backlight further.
+  let thick = clamp(s.r / V.massRef, 0.0, 2.0);
+  let refr = glacierSkyD(q - nrm.xy * 0.1 * (0.6 + h + 0.3 * thick));
+  let lum = dot(refr, vec3f(0.2, 0.7, 0.1));
+  let deep = mix(vec3f(lum), refr, 1.0 + lum) * 0.8;
+  var ice = mix(refr, deep, 0.6 + 0.15 * min(thick, 1.0));
+
+  // A low light from below left: slopes facing it shine, slopes facing away darken.
+  let eye = vec3f(0.0, 0.0, 1.0);
+  let ld = normalize(vec2f(-0.5, -0.87)) * 0.8;
+  let lit = pow(max(dot(reflect(-normalize(vec3f(ld, -0.05)), nrm), eye), 0.0), 0.35);
+  let shade = pow(max(dot(reflect(-normalize(vec3f(-ld, -0.05)), nrm), eye), 0.0), 0.35);
+  ice += vec3f(0.95, 0.98, 1.0) * lit * 0.38 - shade * 0.22;
+
+  // Frost on the very edges, patchy.
+  let frost = (1.0 - smoothstep(0.0, 0.3, h)) * (0.3 + 0.4 * noise(p * 0.08));
+  ice = mix(ice, vec3f(1.0), frost * 0.12);
+  return toScene(max(ice, vec3f(0.0)));
+}
+
 // Rheinberg filter: a coloured central stop behind the crystal and a ring of
 // the complementary colour around it, which reaches the lens only by scattering.
 fn stopColour() -> vec3f {
@@ -152,6 +241,9 @@ fn background(q: vec2f) -> vec3f {
   }
   if (mode == 2) {
     return stopColour() * (0.35 + 0.65 * exp(-dot(q, q) * 0.4)) + bokeh(q) * V.bokeh * 0.25;
+  }
+  if (mode == 4) {
+    return toScene(glacierSkyD(q));
   }
   if (mode == 3) {
     // Frosted glass: a bright, diffuse pane with a fine frost on it.
@@ -189,7 +281,14 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let bg = background(q);
   var col = bg;
 
-  if (cov > 0.0) {
+  if (cov > 0.0 && lightMode() == 4) {
+    col = mix(bg, glacierShade(q, p, px, s), cov);
+    // A hairline of light along the outline, about a pixel wide at any zoom
+    // (coverage changes by about a half per cell across the edge).
+    let lineW = clamp(px * 0.6, 0.02, 0.2);
+    let line = 1.0 - smoothstep(0.0, lineW, abs(s.a - 0.32));
+    col = mix(col, toScene(vec3f(0.88, 0.95, 1.0)), line * 0.45);
+  } else if (cov > 0.0) {
     // Height-field normal.
     let e = max(px, 0.55);
     let hx = surf(p + vec2f(e, 0.0)) - surf(p - vec2f(e, 0.0));

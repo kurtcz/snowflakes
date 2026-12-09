@@ -53,7 +53,8 @@ share sheet (with a PNG where supported), otherwise copies the link ·
 (1024); regrows the current flake at the new size ·
 L / **Light** (a menu; L steps through it): how the flake is lit, Photo (the seed's own light) → Dark field
 (bright ice on black) → Rheinberg (a coloured stop behind, a coloured ring
-light round it) → Frosted (lit through ground glass). A setting, remembered,
+light round it) → Frosted (lit through ground glass) → Glacier (clear ice with rounded,
+glassy edges against a pale blue sky). A setting, remembered,
 not part of the flake.
 
 Auto is on for a plain visit, the screensaver use. Picking a flake to look at
@@ -258,7 +259,7 @@ a seed (`?globe=<hex>`, New snow for another).
 
 URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake, `?auto=1` cycle even from a link,
 `?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height,
-`?light=photo|dark|rheinberg|frost` the lighting for this visit, `?rime=0.5` frozen droplets on the ice (0–1, from The Fall).
+`?light=photo|dark|rheinberg|frost|glacier` the lighting for this visit, `?rime=0.5` frozen droplets on the ice (0–1, from The Fall).
 
 ## Native apps (Tauri)
 
@@ -391,7 +392,7 @@ through, so hand that weather to the player instead of a random walk.
    copied sprite, each from its own short weather path. Tilt the phone to
    shake it. Cost grows with the cube of the lattice size, so small lattices
    are cheap enough for dozens at once.
-8. **Lighting modes.** *(Built as Light: photo, dark field, Rheinberg, frosted.)* Let the user pick the light instead of the seed:
+8. **Lighting modes.** *(Built as Light: photo, dark field, Rheinberg, frosted, glacier.)* Let the user pick the light instead of the seed:
    dark-field (bright ice on black, the classic microscope look), coloured
    backlight, frosted glass. Crossed polarisers would show little, because
    plates seen face-on look along the ice's optic axis.

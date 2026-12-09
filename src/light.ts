@@ -7,6 +7,7 @@ export const LIGHTS = [
   { key: 'dark', label: 'Dark field', title: 'Bright ice on black: only edges, ridges and steps scatter light into the lens' },
   { key: 'rheinberg', label: 'Rheinberg', title: 'A coloured stop behind the flake and a ring of the opposite colour, caught by its slopes' },
   { key: 'frost', label: 'Frosted', title: 'The flake on a bright frosted pane: its slopes bend the light away and show as grey lines' },
+  { key: 'glacier', label: 'Glacier', title: 'Clear ice against a pale blue sky: rounded edges catch a low light on one side and shade on the other' },
 ] as const;
 
 const STORE = 'snowflakes.light';

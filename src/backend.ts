@@ -34,7 +34,7 @@ export interface ViewParams {
   rings: number[]; // attach steps of the growth rings formed so far
   /** Rewound view: draw the crystal as it was at this growth step (0 or absent: as it is). */
   until?: number;
-  /** Lighting mode (light.ts): 0 the seed's photograph, 1 dark field, 2 Rheinberg, 3 frosted glass. */
+  /** Lighting mode (light.ts): 0 the seed's photograph, 1 dark field, 2 Rheinberg, 3 frosted glass, 4 glacier. */
   light?: number;
   /** Rime, 0–1: frozen droplets on the ice (The Fall). */
   rime?: number;
@@ -171,13 +171,21 @@ export function shadeUniforms(width: number, height: number, n: number, v: ViewP
   ]);
 }
 
+/** The Glacier light (light.ts), the one that needs the distance-to-edge field. */
+export const GLACIER_LIGHT = 4;
+
+/** Jump-flood strides of the distance field (dist.wgsl), exact to ~30 cells, beyond the
+ *  Glacier light's bevel at every lattice size; 0 is a smoothing pass. Keep the count
+ *  even: the passes ping-pong and must end in the first texture. */
+export const DIST_STRIDES = [16, 8, 4, 2, 1, 0, 0, 0];
+
 /** Lens/film uniforms: the Post struct of post.wgsl (3 × vec4). */
 export function postUniforms(width: number, height: number, v: ViewParams): Float32Array {
   const L = v.look;
   return new Float32Array([
-    width, height, L.dof, v.fade,
+    width, height, v.light === GLACIER_LIGHT ? 0 : L.dof, v.fade,
     Math.cos(L.tilt), Math.sin(L.tilt), L.focus, v.time,
-    0.012, 0.35, v.centre?.[0] ?? 0, v.centre?.[1] ?? 0,
+    v.light === GLACIER_LIGHT ? 0.003 : 0.012, v.light === GLACIER_LIGHT ? 0 : 0.35, v.centre?.[0] ?? 0, v.centre?.[1] ?? 0,
   ]);
 }
 

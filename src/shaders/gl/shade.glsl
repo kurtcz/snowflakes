@@ -3,6 +3,7 @@
 
 uniform vec4 uV[5]; // the View struct of shade.wgsl
 uniform highp sampler2D uHeight;
+uniform highp sampler2D uDist; // dist.glsl: z = cells to the edge (Glacier light only)
 out vec4 outColor;
 
 #define V_RES uV[0].xy
@@ -37,6 +38,24 @@ vec4 sampleFlake(vec2 p) {
   }
   return texel(b + ivec2(1, 1)) * (f.x + f.y - 1.0) + texel(b + ivec2(0, 1)) * (1.0 - f.x)
     + texel(b + ivec2(1, 0)) * (1.0 - f.y);
+}
+
+float distTexel(ivec2 c) {
+  int n = int(V_N);
+  return texelFetch(uDist, clamp(c, ivec2(0), ivec2(n - 1)), 0).z;
+}
+
+float sampleDist(vec2 p) {
+  float r = p.y / 0.8660254;
+  float q = p.x - 0.5 * r;
+  vec2 a = vec2(q, r) + vec2(floor(V_N * 0.5));
+  ivec2 b = ivec2(floor(a));
+  vec2 f = a - floor(a);
+  if (f.x + f.y < 1.0) {
+    return distTexel(b) * (1.0 - f.x - f.y) + distTexel(b + ivec2(1, 0)) * f.x + distTexel(b + ivec2(0, 1)) * f.y;
+  }
+  return distTexel(b + ivec2(1, 1)) * (f.x + f.y - 1.0) + distTexel(b + ivec2(0, 1)) * (1.0 - f.x)
+    + distTexel(b + ivec2(1, 0)) * (1.0 - f.y);
 }
 
 float ridges(float stp) {
@@ -109,6 +128,59 @@ int lightMode() {
   return int(V_LIGHT + 0.5);
 }
 
+// Glacier light (see shade.wgsl).
+vec3 glacierSkyD(vec2 q) {
+  float t = clamp(0.5 + 0.2 * (q.x + q.y), 0.0, 1.0);
+  vec3 lo = hueRot(vec3(0.25, 0.44, 0.54), V_HUE * 0.08);
+  vec3 hi = hueRot(vec3(0.64, 0.83, 0.89), V_HUE * 0.08);
+  return mix(lo, hi, t);
+}
+
+vec3 toScene(vec3 d) {
+  vec3 t = pow(clamp(d, vec3(0.0), vec3(0.97)), vec3(1.1));
+  return t / (1.0 - 0.6 * t);
+}
+
+float glacierBevel() {
+  return V_N * 0.009;
+}
+
+float glacierSurf(vec2 p) {
+  vec4 s = sampleFlake(p);
+  float x = clamp((sampleDist(p) + 0.5) / glacierBevel(), 0.0, 1.0);
+  float rim = smoothstep(0.05, 0.8, s.a);
+  float ridge = ridges(s.g) * V_RING_W * smoothstep(0.75, 1.0, s.a);
+  float body = sqrt(1.0 - (1.0 - x) * (1.0 - x));
+  return (body + 0.5 * min(s.r / V_MASS_REF, 2.0) + 0.3 * ridge + 0.5 * rimeAt(p)) * rim;
+}
+
+vec3 glacierShade(vec2 q, vec2 p, float px, vec4 s) {
+  float e = max(px, 0.55);
+  float h = glacierSurf(p);
+  vec2 gp = vec2(glacierSurf(p + vec2(e, 0.0)) - glacierSurf(p - vec2(e, 0.0)),
+                 glacierSurf(p + vec2(0.0, e)) - glacierSurf(p - vec2(0.0, e))) / (2.0 * e);
+  float cr = cos(V_ROT);
+  float sr = sin(V_ROT);
+  vec2 g = vec2(cr * gp.x + sr * gp.y, -sr * gp.x + cr * gp.y) * glacierBevel() * 0.5;
+  vec3 nrm = normalize(vec3(-g, 1.0));
+
+  float thick = clamp(s.r / V_MASS_REF, 0.0, 2.0);
+  vec3 refr = glacierSkyD(q - nrm.xy * 0.1 * (0.6 + h + 0.3 * thick));
+  float lum = dot(refr, vec3(0.2, 0.7, 0.1));
+  vec3 deep = mix(vec3(lum), refr, 1.0 + lum) * 0.8;
+  vec3 ice = mix(refr, deep, 0.6 + 0.15 * min(thick, 1.0));
+
+  vec3 eye = vec3(0.0, 0.0, 1.0);
+  vec2 ld = normalize(vec2(-0.5, -0.87)) * 0.8;
+  float lit = pow(max(dot(reflect(-normalize(vec3(ld, -0.05)), nrm), eye), 0.0), 0.35);
+  float shade = pow(max(dot(reflect(-normalize(vec3(-ld, -0.05)), nrm), eye), 0.0), 0.35);
+  ice += vec3(0.95, 0.98, 1.0) * lit * 0.38 - shade * 0.22;
+
+  float frost = (1.0 - smoothstep(0.0, 0.3, h)) * (0.3 + 0.4 * noise(p * 0.08));
+  ice = mix(ice, vec3(1.0), frost * 0.12);
+  return toScene(max(ice, vec3(0.0)));
+}
+
 vec3 stopColour() {
   return hueRot(vec3(0.02, 0.08, 0.26), V_HUE * 0.5);
 }
@@ -118,6 +190,7 @@ vec3 ringColour() {
 
 vec3 background(vec2 q) {
   int mode = lightMode();
+  if (mode == 4) return toScene(glacierSkyD(q));
   if (mode == 1) return vec3(0.0015, 0.002, 0.004) + bokeh(q) * V_BOKEH * 0.12;
   if (mode == 2) return stopColour() * (0.35 + 0.65 * exp(-dot(q, q) * 0.4)) + bokeh(q) * V_BOKEH * 0.25;
   if (mode == 3) {
@@ -151,7 +224,14 @@ void main() {
   vec3 bg = background(q);
   vec3 col = bg;
 
-  if (cov > 0.0) {
+  if (cov > 0.0 && lightMode() == 4) {
+    col = mix(bg, glacierShade(q, p, px, s), cov);
+    // A hairline of light along the outline, about a pixel wide at any zoom
+    // (coverage changes by about a half per cell across the edge).
+    float lineW = clamp(px * 0.6, 0.02, 0.2);
+    float line = 1.0 - smoothstep(0.0, lineW, abs(s.a - 0.32));
+    col = mix(col, toScene(vec3(0.88, 0.95, 1.0)), line * 0.45);
+  } else if (cov > 0.0) {
     float e = max(px, 0.55);
     float hx = surf(p + vec2(e, 0.0)) - surf(p - vec2(e, 0.0));
     float hy = surf(p + vec2(0.0, e)) - surf(p - vec2(0.0, e));

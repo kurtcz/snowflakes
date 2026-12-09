@@ -1111,7 +1111,7 @@ async function main() {
       music && beatLight
         ? 'On the beat: the light changes on a beat every so often, and is not saved. Pick a light to keep one (L)'
         : `${LIGHTS[light].title} (L)${music ? '. Pick On the beat to follow the music again' : ''}`;
-    document.body.classList.toggle('bright', LIGHTS[light].key === 'frost');
+    document.body.classList.toggle('bright', LIGHTS[light].key === 'frost' || LIGHTS[light].key === 'glacier');
   };
   syncLight();
   const setLight = (i: number) => {

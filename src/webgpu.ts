@@ -2,12 +2,15 @@ import commonCode from './shaders/common.wgsl?raw';
 import prepareCode from './shaders/prepare.wgsl?raw';
 import simCode from './shaders/sim.wgsl?raw';
 import heightCode from './shaders/height.wgsl?raw';
+import distCode from './shaders/dist.wgsl?raw';
 import shadeCode from './shaders/shade.wgsl?raw';
 import postCode from './shaders/post.wgsl?raw';
 import type { FlakeRecipe } from './params';
 
 import {
   EMPTY_STATS,
+  DIST_STRIDES,
+  GLACIER_LIGHT,
   exportSize,
   pixelsToPNG,
   postUniforms,
@@ -95,6 +98,13 @@ export class WebGPUBackend implements Backend {
   private heightPipe: GPUComputePipeline;
   private heightParams: GPUBuffer;
   private heightBG!: GPUBindGroup;
+  // Glacier light: distance to the crystal's edge by jump flood (dist.wgsl), ping-ponged.
+  private distTex!: GPUTexture[];
+  private distSeedPipe: GPUComputePipeline;
+  private distJumpPipe: GPUComputePipeline;
+  private distJumpBufs: GPUBuffer[];
+  private distSeedBG!: GPUBindGroup;
+  private distJumpBG!: GPUBindGroup[];
   private shadePipe: GPURenderPipeline;
   private shadeBuf: GPUBuffer;
   private shadeBG!: GPUBindGroup;
@@ -185,6 +195,11 @@ export class WebGPUBackend implements Backend {
       compute: { module: device.createShaderModule({ code: heightCode }), entryPoint: 'main' },
     });
 
+    const distModule = device.createShaderModule({ code: distCode });
+    this.distSeedPipe = device.createComputePipeline({ layout: 'auto', compute: { module: distModule, entryPoint: 'seed' } });
+    this.distJumpPipe = device.createComputePipeline({ layout: 'auto', compute: { module: distModule, entryPoint: 'jump' } });
+    this.distJumpBufs = DIST_STRIDES.map(() => device.createBuffer({ size: 16, usage: S.UNIFORM | S.COPY_DST }));
+
     // Shading pass: crystal + backlight to an HDR scene texture.
     const shadeModule = device.createShaderModule({ code: shadeCode });
     this.shadePipe = device.createRenderPipeline({
@@ -219,6 +234,7 @@ export class WebGPUBackend implements Backend {
     const { device } = this;
     this.state?.forEach((b) => b.destroy());
     this.heightTex?.destroy();
+    this.distTex?.forEach((t) => t.destroy());
     this.n = n;
     this.state = [0, 1].map(() =>
       device.createBuffer({ size: n * n * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
@@ -251,11 +267,39 @@ export class WebGPUBackend implements Backend {
         { binding: 2, resource: this.heightTex.createView() },
       ],
     });
+    this.distTex = [0, 1].map(() =>
+      device.createTexture({
+        size: [n, n],
+        format: 'rgba32float',
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      }),
+    );
+    this.distSeedBG = device.createBindGroup({
+      layout: this.distSeedPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.heightParams } },
+        { binding: 1, resource: { buffer: this.state[0] } },
+        { binding: 2, resource: this.distTex[0].createView() },
+      ],
+    });
+    // Pass i reads distTex[i % 2] and writes the other; an even count ends in distTex[0].
+    this.distJumpBG = DIST_STRIDES.map((stride, i) => {
+      device.queue.writeBuffer(this.distJumpBufs[i], 0, new Int32Array([n, stride, 0, 0]));
+      return device.createBindGroup({
+        layout: this.distJumpPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 2, resource: this.distTex[(i + 1) % 2].createView() },
+          { binding: 3, resource: { buffer: this.distJumpBufs[i] } },
+          { binding: 4, resource: this.distTex[i % 2].createView() },
+        ],
+      });
+    });
     this.shadeBG = device.createBindGroup({
       layout: this.shadePipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.shadeBuf } },
         { binding: 1, resource: this.heightTex.createView() },
+        { binding: 2, resource: this.distTex[0].createView() },
       ],
     });
   }
@@ -445,6 +489,16 @@ export class WebGPUBackend implements Backend {
     cp.setPipeline(this.heightPipe);
     cp.setBindGroup(0, this.heightBG);
     cp.dispatchWorkgroups(wg, wg);
+    if (v.light === GLACIER_LIGHT) {
+      cp.setPipeline(this.distSeedPipe);
+      cp.setBindGroup(0, this.distSeedBG);
+      cp.dispatchWorkgroups(wg, wg);
+      cp.setPipeline(this.distJumpPipe);
+      for (const bg of this.distJumpBG) {
+        cp.setBindGroup(0, bg);
+        cp.dispatchWorkgroups(wg, wg);
+      }
+    }
     cp.end();
 
     const sp = encoder.beginRenderPass({

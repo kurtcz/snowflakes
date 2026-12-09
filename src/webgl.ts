@@ -12,8 +12,11 @@ import simCode from './shaders/gl/sim.glsl?raw';
 import heightCode from './shaders/gl/height.glsl?raw';
 import shadeCode from './shaders/gl/shade.glsl?raw';
 import postCode from './shaders/gl/post.glsl?raw';
+import distCode from './shaders/gl/dist.glsl?raw';
 import {
+  DIST_STRIDES,
   EMPTY_STATS,
+  GLACIER_LIGHT,
   exportSize,
   pixelsToPNG,
   postUniforms,
@@ -84,11 +87,14 @@ export class WebGL2Backend implements Backend {
   private ctrl: Target[];
   private ctrlCur = 0;
   private height: Target;
+  private dist: Target[]; // Glacier light: distance to the edge, ping-ponged (dist.glsl)
   private screenScene: Target | null = null;
   private prepare: Program;
   private diffuse: Program;
   private attach: Program;
   private heightProg: Program;
+  private distSeed: Program;
+  private distJump: Program;
   private shade: Program;
   private post: Program;
   private vao: WebGLVertexArrayObject;
@@ -112,12 +118,15 @@ export class WebGL2Backend implements Backend {
     this.state = [0, 1].map(() => this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST));
     this.ctrl = [0, 1].map(() => this.target(2, 2, gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, gl.NEAREST));
     this.height = this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
+    this.dist = [0, 1].map(() => this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST));
 
     const growth = HEADER + 'precision highp usampler2D;\n' + growthCode;
     this.prepare = this.program(growth + prepareCode);
     this.diffuse = this.program(growth + '#define DIFFUSE\n' + simCode);
     this.attach = this.program(growth + '#define ATTACH\n' + simCode);
     this.heightProg = this.program(HEADER + heightCode);
+    this.distSeed = this.program(HEADER + '#define SEED\n' + distCode);
+    this.distJump = this.program(HEADER + distCode);
     this.shade = this.program(HEADER + shadeCode);
     this.post = this.program(HEADER + postCode);
     for (const p of [this.prepare, this.diffuse, this.attach]) {
@@ -190,10 +199,11 @@ export class WebGL2Backend implements Backend {
   resize(n: number): void {
     if (n === this.n) return;
     const { gl } = this;
-    for (const t of [...this.state, this.height]) this.freeTarget(t);
+    for (const t of [...this.state, this.height, ...this.dist]) this.freeTarget(t);
     this.n = n;
     this.state = [0, 1].map(() => this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST));
     this.height = this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
+    this.dist = [0, 1].map(() => this.target(n, n, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST));
     this.recipe = null;
     this.reset(this.rho);
   }
@@ -377,9 +387,28 @@ export class WebGL2Backend implements Backend {
     gl.uniform1f(this.heightProg.u.get('uUntil')!, v.until ?? 0);
     this.draw(this.heightProg, this.height, n, n);
 
+    if (v.light === GLACIER_LIGHT) {
+      gl.useProgram(this.distSeed.prog);
+      gl.uniform1i(this.distSeed.u.get('uState')!, 0);
+      gl.uniform1i(this.distSeed.u.get('uN')!, n);
+      gl.uniform1f(this.distSeed.u.get('uUntil')!, v.until ?? 0);
+      this.draw(this.distSeed, this.dist[0], n, n);
+      // Pass i reads dist[i % 2] and writes the other; an even count ends in dist[0].
+      gl.useProgram(this.distJump.prog);
+      gl.uniform1i(this.distJump.u.get('uSrc')!, 0);
+      gl.uniform1i(this.distJump.u.get('uN')!, n);
+      DIST_STRIDES.forEach((stride, i) => {
+        this.bindTex(0, this.dist[i % 2].tex);
+        gl.uniform1i(this.distJump.u.get('uStride')!, stride);
+        this.draw(this.distJump, this.dist[(i + 1) % 2], n, n);
+      });
+    }
+
     this.bindTex(0, this.height.tex);
     gl.useProgram(this.shade.prog);
     gl.uniform1i(this.shade.u.get('uHeight')!, 0);
+    this.bindTex(1, this.dist[0].tex);
+    gl.uniform1i(this.shade.u.get('uDist')!, 1);
     gl.uniform4fv(this.shade.u.get('uV')!, shadeUniforms(width, height, n, v));
     this.draw(this.shade, scene, width, height);
 
