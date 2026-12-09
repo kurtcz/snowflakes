@@ -123,15 +123,19 @@ export function initPuzzle(host: PuzzleHost, first: number) {
   const target = h('button', { class: 'p-target', title: 'Hold to show the target in place of your flake (or hold C)' });
   const targetImg = h('img', { alt: 'Target flake' });
   target.append(targetImg, h('span', {}, 'Target · hold'));
-  head.append(target, title);
+  // The arrows step between puzzles, either side of the number they change.
+  const prevBtn = h('button', { class: 'p-step', title: 'Previous puzzle', 'aria-label': 'Previous puzzle' }, '‹');
+  const nextBtn = h('button', { class: 'p-step', title: 'Next puzzle', 'aria-label': 'Next puzzle' }, '›');
+  const nav = h('div', { class: 'p-nav' });
+  nav.append(prevBtn, title, nextBtn);
+  head.append(target, nav);
 
   const slots = h('div', { class: 'p-slots' });
   const palette = h('div', { class: 'p-palette' });
   const actions = h('div', { class: 'p-actions' });
   const growBtn = h('button', { class: 'p-grow' }, 'Grow guess');
   const revealBtn = h('button', {}, 'Reveal');
-  const nextBtn = h('button', {}, 'Next puzzle');
-  actions.append(growBtn, revealBtn, nextBtn);
+  actions.append(growBtn, revealBtn);
   const status = h('div', { class: 'p-status' });
   const guesses = h('ol', { class: 'p-guesses' });
   panel.append(head, slots, palette, actions, status, guesses);
@@ -201,6 +205,7 @@ export function initPuzzle(host: PuzzleHost, first: number) {
     busy = on;
     status.textContent = msg;
     for (const b of [revealBtn, nextBtn]) b.disabled = on;
+    prevBtn.disabled = on || n <= 0; // puzzle #0 is 1 January 2026, the first
     renderSlots();
     renderPalette();
   };
@@ -224,7 +229,7 @@ export function initPuzzle(host: PuzzleHost, first: number) {
     solved = false;
     guesses.replaceChildren();
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
-    title.textContent = `Puzzle #${n} · ${answer.length} waypoints`;
+    title.replaceChildren(h('b', {}, `Puzzle #${n}`), ' ', h('small', {}, `${answer.length} waypoints`));
     const q = new URLSearchParams(location.search);
     q.set('puzzle', String(n));
     history.replaceState(null, '', `${location.pathname}?${q}`);
@@ -273,6 +278,7 @@ export function initPuzzle(host: PuzzleHost, first: number) {
   revealBtn.onclick = () => {
     status.replaceChildren(document.createTextNode('Answer: '), ...answer.map(chip));
   };
+  prevBtn.onclick = () => n > 0 && load(n - 1);
   nextBtn.onclick = () => load(n + 1);
 
   renderSlots();

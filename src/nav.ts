@@ -22,9 +22,9 @@ const ENTRIES: Entry[] = [
   },
   {
     mode: 'puzzle',
-    label: 'Reverse the weather',
-    short: 'Reverse',
-    title: 'Prototype (idea A): spell the weather that grew a target flake. Parked: the centre decides how the rim looks',
+    label: 'Puzzle',
+    short: 'Puzzle',
+    title: 'Prototype (idea A, Reverse the weather): spell the weather that grew a target flake. Parked: the centre decides how the rim looks',
     query: 'puzzle',
   },
   {

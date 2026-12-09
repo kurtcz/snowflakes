@@ -702,8 +702,28 @@ body.puzzle #view {
   gap: 10px;
   align-items: center;
 }
+.p-nav {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .p-title {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
   font-size: 13px;
+}
+.p-title small {
+  font-size: 11px;
+  opacity: 0.7;
+}
+.p-step {
+  padding: 2px 10px 4px;
+  font-size: 18px;
+  line-height: 1;
 }
 .p-target {
   padding: 4px;
@@ -779,7 +799,13 @@ body.puzzle #view {
 .p-actions {
   display: flex;
   gap: 6px;
-  flex-wrap: wrap;
+}
+/* One row: the buttons share the panel's width. */
+.p-actions button {
+  flex: 1 1 auto;
+  padding-left: 8px;
+  padding-right: 8px;
+  white-space: nowrap;
 }
 .p-grow {
   background: rgba(160, 200, 240, 0.28);

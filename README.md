@@ -161,13 +161,14 @@ re-measures. A flake is its seed plus its lattice: `#0e38eee1` grows at 768,
 `#0e38eee1/512` at 512, so links regrow the exact flake whatever the viewer's
 setting.
 
-`?puzzle` (or `?puzzle=<n>`): a prototype of Reverse the weather (idea A
+**Puzzle** (its own tab, `?puzzle` or `?puzzle=<n>`): a prototype of Reverse the weather (idea A
 below), without a score. A target flake grows from a hidden path of two or three
 waypoints, each one of five weather regions: five rungs of the steered shape
 ladder, from plate to fern (`src/puzzle.ts`). You spell the
 path from the centre outwards and grow guesses, holding the target (or C) to
 show it in place of your flake. Without a number puzzle `n` is today's, counted
-from 1 January 2026; flakes grow at 384² unless `?n=` is given.
+from 1 January 2026 (puzzle 0); the arrows either side of the
+heading step through the numbers. Flakes grow at 384² unless `?n=` is given.
 
 The prototype is parked, not finished: in this model a humid centre decides how
 the rim looks, so the slots can't be read one by one (see idea A). `?vapour=1`
@@ -487,21 +488,24 @@ little of that.
 | 3 | **Nakaya** ♥ ✦ | Ukichiro Nakaya, the physicist who first grew snow crystals in a lab and mapped shapes to temperature and humidity. The app's weather diagram is his. He called snow crystals "letters sent from heaven". Quiet and scientific; unknown to most people. |
 | 4 | **Flakefinity** ♥ | Infinity: endless generation, no two alike. Clear promise, easy to say. |
 | 5 | **Snowflakery** ♥ | Snowflake + "-ery" as in bakery, brewery, pottery: a small workshop where flakes are made by hand, one at a time. Warm and crafty, and it says "snow" up front, so the slang meaning of "flake" doesn't come through. A bit long, and cosier than the scientific realism of the app. |
-| 6 | **Never Twice** ✦ | "No two snowflakes are alike", the idea behind the app. Works as a title or a tagline. |
-| 8 | **Flakeometry** | Geometry: hexagonal lattice, symmetry, the maths behind the beauty. Slightly educational in tone. |
-| 9 | **Bentley** ✦ | Wilson "Snowflake" Bentley, who took the first snowflake photomicrographs in 1885; the rendering imitates that kind of macro photography. Also a car brand, which dominates searches. |
-| 10 | **Flaktal** | Fractal: branching dendrites, self-similarity. Short and techy, but reads as "Flak" (anti-aircraft fire), and the pronunciation is unclear. |
-| 11 | **Hexflake** ♥ ✦ | Hexagonal lattice and the Koch snowflake curve from maths. Simple; a little technical. |
-| 12 | **FlakeForge** ♥ | Forging: crafted, made to order; alliteration. Fire and metal sit oddly with ice, and "Forge" is common in developer tools. |
-| 13 | **Flaktory** | Factory: endless production line. Industrial, against the delicacy of the subject; also reads as "Flak". |
-| 14 | **Flakify** | Verb: turn anything into a flake. Sounds like a photo filter, and close to "flaky". |
-| 15 | **Flaketastic** | Fantastic: playful and upbeat, but generic and childish for an app that aims at realism. |
-| 16 | **Flakeuphoria** | Euphoria: delight, being overwhelmed by beauty. Hard to spell and say. |
-| 17 | **Flakemania** | Mania: craze, collecting, a little obsessive. Generic, and sounds like a game. |
-| 18 | **Flaklet** | Small flake; "-let" suggests something tiny or a code library. Undersells the app. |
-| 19 | **Flake-o-Matic** | A retro vending machine that churns out flakes. Kitsch; hyphens are awkward in store listings. |
-| 20 | **Flake It!** | "Make it", but also "fake it", the opposite of grown, real flakes. |
-| 21 | **Flake-a-Doodle** | Cock-a-doodle-doo, doodling: childish scribbles, against the realism. |
+| 6 | **Snowfinity** ♥ | Snow + infinity: endless generation, no two alike, the same promise as Flakefinity. It says "snow" rather than "flake", so the slang meaning stays away, and it is easy to say and spell. But "snow" is broader than snowflakes: it could be a ski resort, a winter-sports brand or a weather app, and it loses the focus on the single crystal. |
+| 7 | **Never Twice** ✦ | "No two snowflakes are alike", the idea behind the app. Works as a title or a tagline. |
+| 8 | **Flaketastic** ♥ | Fantastic: playful, upbeat and joyful, which suits the music and sharing side. Easy to say and to spell after hearing it once, and "-tastic" follows "flake" smoothly. Leans cheerful and a little childish against the realism of the growth and the rendering, and the "-tastic" pattern is common. The slang meaning of "flake" is there, but every snow name has some of that. |
+| 9 | **Flakeometry** | Geometry: hexagonal lattice, symmetry, the maths behind the beauty. Slightly educational in tone. |
+| 10 | **Bentley** ✦ | Wilson "Snowflake" Bentley, who took the first snowflake photomicrographs in 1885; the rendering imitates that kind of macro photography. Also a car brand, which dominates searches. |
+| 11 | **Flaffinity** | Flake + infinity, or flake + affinity (a fondness for flakes). Soft and pleasant to say. But "flake" is reduced to "fla", so it no longer says snow; "flaff" sounds like "fluff" or "faff"; it is a weaker twin of Flakefinity, and "Affinity" is also Serif's well-known design suite (Affinity Photo, Designer), which crowds searches. |
+| 12 | **Flaktal** | Fractal: branching dendrites, self-similarity. Short and techy, but reads as "Flak" (anti-aircraft fire), and the pronunciation is unclear. |
+| 13 | **Hexflake** ♥ ✦ | Hexagonal lattice and the Koch snowflake curve from maths. Simple; a little technical. |
+| 14 | **FlakeForge** ♥ | Forging: crafted, made to order; alliteration. Fire and metal sit oddly with ice, and "Forge" is common in developer tools. |
+| 15 | **Flaktory** | Factory: endless production line. Industrial, against the delicacy of the subject; also reads as "Flak". |
+| 16 | **Flakify** | Verb: turn anything into a flake. Sounds like a photo filter, and close to "flaky". |
+| 17 | **Flakeuphoria** | Euphoria: delight, being overwhelmed by beauty. Hard to spell and say. |
+| 18 | **Flakemania** | Mania: craze, collecting, a little obsessive. Generic, and sounds like a game. |
+| 19 | **Flakelicious** / **Flakalicious** | Delicious: tempting, eye candy. The spelling is ambiguous (the owner has written it both ways), so people will mistype it; the extra syllable trips ("flake-uh-LISH-us"); it sounds like food or sweets, and "Bootylicious" is the nearest echo. |
+| 20 | **Flaklet** | Small flake; "-let" suggests something tiny or a code library. Undersells the app. |
+| 21 | **Flake-o-Matic** | A retro vending machine that churns out flakes. Kitsch; hyphens are awkward in store listings. |
+| 22 | **Flake It!** | "Make it", but also "fake it", the opposite of grown, real flakes. |
+| 23 | **Flake-a-Doodle** | Cock-a-doodle-doo, doodling: childish scribbles, against the realism. |
 
 ### Favourites on the stores
 
@@ -516,6 +520,8 @@ it, came up. It does not rule out a trademark or an unlisted app.
 | **Nakaya** | free | free | free | Only developers with that surname. Nakaya is also a well-known Japanese fountain-pen brand. |
 | **Flakefinity** | free | free | free | |
 | **Snowflakery** | free | free | free | Search falls back to "Snowflake" (the data company's apps, wallpapers) |
+| **Snowfinity** | free | free | free | Checked 2026-12-09. The App Store (US) falls back to "Snow" games and ski apps |
+| **Flaketastic** | free | free | free | Checked 2026-12-09. Play suggests "Flatastic" (a household-chores app) instead |
 | **Hexflake** | free | free | free | "Hexaflake" is also a known fractal (a hexagonal Koch-like snowflake) |
 | **FlakeForge** | free | free | free | Searches drift to "Forge" games and FlashForge 3D printers |
 
@@ -532,6 +538,8 @@ registrars.
 |------|------|------|------|------|-----|-----|
 | **Flakeidoscope** | free | free | free | free | free | free |
 | **Flakefinity** | free | free | free | free | free | free |
+| **Flaketastic** | free | free | free | free | free | free |
+| **Snowfinity** | taken⁵ | free | free | free | free | free |
 | **Snowflakery** | taken² | free | free | free | free | free |
 | **FlakeForge** | taken | free | free | free | free | free |
 | **Hexflake** | taken³ | free | taken | taken | free | free |
@@ -540,6 +548,8 @@ registrars.
 ² Registered 2026-05-16; serves an empty page.
 ³ Registered 2025-11-20; a "Coming Soon" page.
 ⁴ Parked, apparently for sale.
+⁵ Registered 2024-03-14 at Squarespace; the site shows "Website Expired". Snowfinity checked on 2026-12-09.
 
-**Flakeidoscope** and **Flakefinity** are free everywhere checked: both app
-stores, Steam, and every domain above.
+**Flakeidoscope**, **Flakefinity** and **Flaketastic** are free everywhere
+checked: both app stores, Steam, and every domain above (Flaketastic checked
+on 2026-12-09).
