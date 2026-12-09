@@ -299,6 +299,23 @@ async function main() {
   let lookTouched = -1e9; // when a gesture last moved the view
   let lightChanged = 0;
   let beatLight = true; // the music tab's light follows the beat until one is picked
+  // Pulse: on a beat the flake snaps back to how it looked at a smaller radius
+  // (deeper with more bass) and glides forward to now as the kick fades, as if the
+  // timeline were scrubbed to the rhythm. On screen only: growth goes on, and
+  // pictures, videos and links show the flake as grown. Remembered (Music menu).
+  const PULSE_KEY = 'snowflakes.beatPulse';
+  let beatPulse = (() => {
+    try {
+      return localStorage.getItem(PULSE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  })();
+  let pulseDepth = 0; // the fraction of the radius the latest beat goes back
+  let pulseR = 0; // > 0: the radius shown this frame
+  let pulseStep = 0; // and the growth step that shows it
+  // The step at which each radius was first reached, from the stats of each frame.
+  let trail: { step: number; r: number }[] = [];
   const heardWeather = (): WeatherPoint =>
     acc.w > 0 ? { t: acc.t / acc.w, s: acc.s / acc.w } : musicWeather(mf);
 
@@ -375,6 +392,8 @@ async function main() {
     fuel = 0;
     acc = { t: 0, s: 0, w: 0 };
     heardMs = 0;
+    trail = [];
+    pulseR = pulseStep = 0;
     if (steer) {
       recipe = steeredRecipe(seed, steer.codes);
       engine.reset(recipe.stages[0].params.rho);
@@ -465,7 +484,7 @@ async function main() {
     syncHold(growing || (music && !songFromFile() && until === 0));
     timeline.classList.toggle('growing', growing);
     if (growing && document.activeElement === timeline) timeline.blur();
-    const r = until ? untilR : stats.radius;
+    const r = until ? untilR : pulseR || stats.radius;
     if (until === 0) timeline.value = String(Math.round((1000 * r) / stopRadius));
     timeline.style.setProperty('--fill', `${Number(timeline.value) / 10}%`);
     const pct = `${Math.round((100 * r) / stopRadius)}%`;
@@ -652,8 +671,10 @@ async function main() {
       };
     }
     const s = { ...v, viewRadius: v.viewRadius * fit.scale, centre: fit.centre };
+    const pulsed = pulseStep > 0 && until === 0;
     return {
       ...s,
+      ...(pulsed ? { until: pulseStep, rings: v.rings.filter((st) => st <= pulseStep) } : {}),
       viewRadius: s.viewRadius * cam.zoom,
       centre: [fit.centre[0] + cam.pan[0], fit.centre[1] + cam.pan[1]],
       rotation: v.rotation + cam.rot,
@@ -1026,6 +1047,20 @@ async function main() {
       ? [{ label: musicIn.playing ? 'Pause the song' : 'Play the song', title: 'Space', select: () => musicIn.toggle() }]
       : []),
     ...(musicIn.active ? [{ label: 'Stop', title: 'Stop listening: the flake keeps what it grew', select: stopMusic }] : []),
+    { heading: 'On the beat' },
+    {
+      label: 'Pulse',
+      title: 'On each beat the flake jumps back to a smaller shape and grows back, as if the timeline were scrubbed to the rhythm',
+      checked: beatPulse,
+      select: () => {
+        beatPulse = !beatPulse;
+        try {
+          localStorage.setItem(PULSE_KEY, beatPulse ? '1' : '0');
+        } catch {
+          // Private mode: the choice lasts for this page only.
+        }
+      },
+    },
   ]);
   syncMusic();
   // The microphone comes back after a reload if it was on and is still allowed (a
@@ -2094,7 +2129,27 @@ async function main() {
     // above still shows what the mic hears).
     if (hold) {
       cam.kick = 0;
+      pulseR = pulseStep = 0;
       return;
+    }
+
+    // The pulse: back on the beat, forward as the kick fades.
+    if (mf.beat) pulseDepth = 0.2 + 0.3 * mf.bass;
+    const back = beatPulse && until === 0 && phase !== 'fadeOut' ? pulseDepth * mf.kick : 0;
+    const target = Math.round(stats.radius * (1 - back));
+    pulseR = pulseStep = 0;
+    if (back > 0.01 && target >= 3 && target < stats.radius) {
+      let lo = 0;
+      let hi = trail.length; // the first entry that reached target
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (trail[mid].r >= target) hi = mid;
+        else lo = mid + 1;
+      }
+      if (lo < trail.length) {
+        pulseR = target;
+        pulseStep = Math.max(1, trail[lo].step);
+      }
     }
 
     // The camera: spins with the loudness and lurches on a beat, breathes in and out
@@ -2198,6 +2253,7 @@ async function main() {
     }
 
     const stats = engine.latestStats;
+    if (music && stats.radius > (trail.at(-1)?.r ?? 0)) trail.push({ step: stats.grown, r: stats.radius });
     const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
     if (music) listenFrame(now, dt, stats);
 
