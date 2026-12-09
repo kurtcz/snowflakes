@@ -311,7 +311,13 @@ async function main() {
       return true;
     }
   })();
+  // Its own envelope, not the kick's: a short ease back (an instant jump reads as
+  // a glitch under the spinning camera), then a longer, smooth glide forward.
+  const PULSE_IN_S = 0.07;
+  const PULSE_OUT_S = 0.3;
   let pulseDepth = 0; // the fraction of the radius the latest beat goes back
+  let pulseEnv = 0; // 0..1: how far back the pulse is now
+  let pulseIn = false; // easing back (else gliding forward)
   let pulseR = 0; // > 0: the radius shown this frame
   let pulseStep = 0; // and the growth step that shows it
   // The step at which each radius was first reached, from the stats of each frame.
@@ -393,7 +399,7 @@ async function main() {
     acc = { t: 0, s: 0, w: 0 };
     heardMs = 0;
     trail = [];
-    pulseR = pulseStep = 0;
+    pulseR = pulseStep = pulseEnv = 0;
     if (steer) {
       recipe = steeredRecipe(seed, steer.codes);
       engine.reset(recipe.stages[0].params.rho);
@@ -2129,16 +2135,24 @@ async function main() {
     // above still shows what the mic hears).
     if (hold) {
       cam.kick = 0;
-      pulseR = pulseStep = 0;
+      pulseR = pulseStep = pulseEnv = 0;
       return;
     }
 
-    // The pulse: back on the beat, forward as the kick fades.
-    if (mf.beat) pulseDepth = 0.2 + 0.3 * mf.bass;
-    const back = beatPulse && until === 0 && phase !== 'fadeOut' ? pulseDepth * mf.kick : 0;
-    const target = Math.round(stats.radius * (1 - back));
+    // The pulse: back on the beat, forward again before the next one.
+    if (mf.beat) {
+      pulseDepth = 0.12 + 0.18 * mf.bass;
+      pulseIn = true;
+    }
+    if (pulseIn) {
+      pulseEnv += dt / PULSE_IN_S;
+      if (pulseEnv >= 1) [pulseEnv, pulseIn] = [1, false];
+    } else pulseEnv = pulseEnv < 1e-3 ? 0 : pulseEnv * Math.exp(-dt / PULSE_OUT_S);
+    const shape = pulseEnv * pulseEnv * (3 - 2 * pulseEnv); // smoothstep: no corners at either end
+    const back = beatPulse && until === 0 && phase !== 'fadeOut' ? pulseDepth * shape : 0;
+    const target = stats.radius * (1 - back); // fractional: the step in between is interpolated
     pulseR = pulseStep = 0;
-    if (back > 0.01 && target >= 3 && target < stats.radius) {
+    if (back > 0.002 && target >= 3 && trail.length > 1) {
       let lo = 0;
       let hi = trail.length; // the first entry that reached target
       while (lo < hi) {
@@ -2146,9 +2160,11 @@ async function main() {
         if (trail[mid].r >= target) hi = mid;
         else lo = mid + 1;
       }
-      if (lo < trail.length) {
-        pulseR = target;
-        pulseStep = Math.max(1, trail[lo].step);
+      if (lo > 0 && lo < trail.length) {
+        const a = trail[lo - 1];
+        const b = trail[lo];
+        pulseR = Math.round(target);
+        pulseStep = Math.max(1, a.step + ((b.step - a.step) * (target - a.r)) / (b.r - a.r));
       }
     }
 
