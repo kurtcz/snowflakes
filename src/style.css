@@ -844,7 +844,7 @@ body.puzzle #view {
 .p-guesses li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   padding: 3px;
   border-radius: 8px;
@@ -858,24 +858,34 @@ body.puzzle #view {
   height: 56px;
   flex: none;
 }
+/* Icon over name, the chips sharing the row evenly: three long names fit beside
+   the picture even in a phone's width, and the chips and dots line up in columns. */
+.p-guesses .p-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+}
 .p-nopic {
   border-radius: 6px;
   background: rgba(160, 190, 220, 0.08);
 }
 .p-mark {
+  flex: none;
   margin-left: auto;
   color: #bfe8c8;
   font-size: 15px;
 }
 .p-dots {
   display: inline-flex;
-  gap: 4px;
+  gap: 5px;
 }
 .p-dot {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  border: 1.5px solid rgba(220, 232, 245, 0.55);
+  border: 1.5px solid rgba(220, 232, 245, 0.75);
   box-sizing: border-box;
 }
 .p-dot.on {
