@@ -235,13 +235,15 @@ async function main() {
         ? 'Play the song (Space): the flake grows on with it'
         : 'Pause the song (Space): the flake pauses with it'
       : hold
-        ? 'Resume growth (Space)'
+        ? musicMode
+          ? 'Play (Space): the show goes on with the sound'
+          : 'Resume growth (Space)'
         : musicMode
-          ? 'Pause growth (Space): the flake stops taking in the sound'
+          ? 'Pause (Space): the flake, the camera and the light hold still, and no new flake follows; the spectrum still listens'
           : 'Pause growth (Space)';
     if (holdBtn.getAttribute('aria-pressed') !== pressed || holdBtn.title !== title) {
       holdBtn.setAttribute('aria-pressed', pressed);
-      holdBtn.setAttribute('aria-label', hold ? 'Resume growth' : 'Pause growth');
+      holdBtn.setAttribute('aria-label', musicMode ? (hold ? 'Play' : 'Pause') : hold ? 'Resume growth' : 'Pause growth');
       holdBtn.title = title;
     }
     if (holdBtn.disabled !== !growing) holdBtn.disabled = !growing;
@@ -459,7 +461,8 @@ async function main() {
   // it is back at the end, as the pause key holds its growth.
   const showTimeline = (stats: Stats) => {
     const growing = !stats.done && until === 0;
-    syncHold(growing);
+    // Music's Pause freezes the whole show, so it still means something once the flake has grown.
+    syncHold(growing || (music && !songFromFile() && until === 0));
     timeline.classList.toggle('growing', growing);
     if (growing && document.activeElement === timeline) timeline.blur();
     const r = until ? untilR : stats.radius;
@@ -2070,9 +2073,15 @@ async function main() {
       const k = mf.energy * dt;
       acc = { t: acc.t + w.t * k, s: acc.s + w.s * k, w: acc.w + k };
     }
-    if (mf.sounding && phase === 'holding') heardMs += dt * 1000;
+    if (mf.sounding && phase === 'holding' && !hold) heardMs += dt * 1000;
     hud.setHandle(mf.sounding ? musicWeather(mf) : null);
     drawSpectrum();
+    // Paused: the camera and the light hold still where they are (the spectrum
+    // above still shows what the mic hears).
+    if (hold) {
+      cam.kick = 0;
+      return;
+    }
 
     // The camera: spins with the loudness and lurches on a beat, breathes in and out
     // (panning over the arms when close), and starts close on a small crystal.
@@ -2179,7 +2188,7 @@ async function main() {
     if (music) listenFrame(now, dt, stats);
 
     fade = 1;
-    time = (now % 10000) / 1000;
+    if (!(music && hold)) time = (now % 10000) / 1000; // Music's Pause stills the shimmer too
     const t = now - phaseStart;
     if (phase === 'growing') {
       if (stats.done) {
@@ -2193,7 +2202,7 @@ async function main() {
       // The journal open (browsing, or naming a new pin) holds the flake too.
       if (auto && !autoHeld() && !steering && until === 0 && !journal.open && t > HOLD_MS) next();
       // A finished music flake gives way to the next once enough sound has been heard.
-      if (music && !revisited && !autoHeld() && until === 0 && !journal.open && heardMs > MUSIC_HOLD_MS) next();
+      if (music && !revisited && !hold && !autoHeld() && until === 0 && !journal.open && heardMs > MUSIC_HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {
