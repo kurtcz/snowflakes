@@ -73,6 +73,7 @@ const MAX_IN_FLIGHT = 3;
 // Power: no more than ~60 draws a second (120 Hz screens would shade every flake
 // twice as often for nothing), and none at all while nothing on screen changes.
 const MIN_FRAME_MS = 1000 / 66;
+const MIC_KEY = 'snowflakes.mic'; // '1' while the Music tab listens to the microphone
 const SETTLE_FRAMES = MAX_IN_FLIGHT + 3;
 // Battery saver (detail.ts): ~30 draws a second, one frame in flight, and about
 // this much GPU time per frame (a quarter of it) spent growing the flake.
@@ -256,6 +257,7 @@ async function main() {
   const historyIndex = () => (history.state as { i?: number } | null)?.i ?? 0;
   const syncBack = () => (backBtn.disabled = historyIndex() === 0);
   let pending: FlakeRef | null = null;
+  let revisited = false; // Music: the flake on show came back through Back/Forward
 
   // Steer mode: new flakes grow in the weather the player sets on the pad.
   let steering = false;
@@ -355,6 +357,9 @@ async function main() {
       stall: STALL_STEPS,
       sigma: sigmaOverride ?? undefined,
     };
+    // Music: a flake brought back with Back or Forward is a replay of its recorded
+    // weather; it stays until Next (or Forward) instead of giving way to the song.
+    revisited = music && !!path;
     // A link's path regrows as it was; in Steer mode a new path starts at the handle.
     steer = path
       ? { codes: path, live: false, size }
@@ -380,7 +385,7 @@ async function main() {
     sound.reset(seed);
     if (puzzleMode || mapMode || globeMode) return; // the hash would give the answer away; the map and the globe keep their view there
     const url = `${location.pathname}${location.search}#${flakeId()}`;
-    if (push && !musicMode) history.pushState({ i: historyIndex() + 1 }, '', url);
+    if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
     syncBack();
   };
@@ -943,13 +948,23 @@ async function main() {
     hud.setHandle(null);
   };
   const stopMusic = () => {
+    rememberMic(false);
     musicIn.stop();
     endListening();
     syncMusic();
   };
   musicIn.onChange = syncMusic;
+  (window as unknown as { musicIn: typeof musicIn }).musicIn = musicIn; // musicIn.state() in the console
   songPaused = () => music && musicIn.kind === 'file' && !musicIn.playing;
   songFromFile = () => music && musicIn.kind === 'file';
+  const rememberMic = (on: boolean) => {
+    try {
+      if (on) localStorage.setItem(MIC_KEY, '1');
+      else localStorage.removeItem(MIC_KEY);
+    } catch {
+      /* storage off: nothing remembered */
+    }
+  };
   const listen = async (how: () => Promise<void>) => {
     if (!musicMode) return;
     try {
@@ -963,6 +978,7 @@ async function main() {
       next();
     } catch (err) {
       const name = (err as DOMException).name;
+      if (name === 'NotAllowedError' || name === 'NotFoundError') rememberMic(false); // not tried again on the next reload
       toast(
         name === 'NotAllowedError'
           ? 'The microphone was not allowed'
@@ -977,16 +993,22 @@ async function main() {
   fileInput.onchange = () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
-    if (file) void listen(() => musicIn.useFile(file));
+    if (!file) return;
+    rememberMic(false);
+    void listen(() => musicIn.useFile(file));
   };
   const micOk = !!navigator.mediaDevices?.getUserMedia;
   const openMusic = dropdown(musicBtn, () => [
     {
       label: 'Microphone',
+      hint: musicIn.kind === 'mic' ? musicIn.micName || undefined : undefined,
       title: micOk ? 'Listen to the room: play music near the device' : 'This browser gives no microphone here',
       checked: musicIn.kind === 'mic',
       disabled: !micOk,
-      select: () => void listen(() => musicIn.useMic()),
+      select: () => {
+        rememberMic(true);
+        void listen(() => musicIn.useMic());
+      },
     },
     {
       label: 'Play a file…',
@@ -1001,6 +1023,17 @@ async function main() {
     ...(musicIn.active ? [{ label: 'Stop', title: 'Stop listening: the flake keeps what it grew', select: stopMusic }] : []),
   ]);
   syncMusic();
+  // The microphone comes back after a reload if it was on and is still allowed (a
+  // file can't: the page can't reopen it). If the permission is unknown it asks.
+  if (musicMode && micOk && localStorage.getItem(MIC_KEY) === '1') {
+    void (async () => {
+      const allowed = await navigator.permissions
+        ?.query({ name: 'microphone' as PermissionName })
+        .then((p) => p.state !== 'denied')
+        .catch(() => true);
+      if (allowed !== false && !musicIn.active) void listen(() => musicIn.useMic());
+    })();
+  }
   window.addEventListener('keydown', (e) => {
     if (e.key === 'u' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey && musicMode) openMusic();
   });
@@ -1208,8 +1241,7 @@ async function main() {
       if (holdBtn.disabled) next();
       else playPause();
     } else if (e.key === 'n') next();
-    else if (musicMode) return;
-    else if (e.key === 'w') setSteering(!steering);
+    else if (e.key === 'w' && !musicMode) setSteering(!steering);
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
     else if (e.key === 'ArrowRight') history.forward();
   });
@@ -1217,8 +1249,9 @@ async function main() {
   // in the prototypes, whose panels and controls are what they are for.
   if (!prototype) initIdle(() => steering || document.body.classList.contains('journal-open'));
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
+  // Music too: Back replays an earlier flake from the weather the song gave it.
   window.addEventListener('popstate', () => {
-    if (prototype || musicMode) return;
+    if (prototype) return;
     const f = parseHash();
     const samePath = (f?.path ? encodePath(f.path) : '') === (steer ? encodePath(steer.codes) : '');
     if (f === null || (f.seed === recipe.seed && f.n === engine.n && samePath && phase !== 'fadeOut')) return;
@@ -1401,7 +1434,7 @@ async function main() {
       exporting = true;
       syncSave('Video 0%');
       const about = `${seconds} s · ${via === 'save' ? 'saved when ready' : 'the share sheet opens when ready'}`;
-      showExport('Making the video', about, 0);
+      showExport('Exporting the video', about, 0);
       await new Promise((r) => requestAnimationFrame(r)); // let the label show
       const stats = engine.latestStats;
       const finalR = Math.max(2, stats.radius);
@@ -1450,7 +1483,7 @@ async function main() {
           capture,
           onProgress: (f) => {
             syncSave(`Video ${Math.floor(f * 100)}%`);
-            showExport(`Making the video · ${Math.floor(f * 100)}%`, about, f);
+            showExport(`Exporting the video · ${Math.floor(f * 100)}%`, about, f);
           },
           frameView: (i, count) => {
             const t = (i / (count - 1)) * seconds;
@@ -2148,7 +2181,7 @@ async function main() {
       // The journal open (browsing, or naming a new pin) holds the flake too.
       if (auto && !autoHeld() && !steering && until === 0 && !journal.open && t > HOLD_MS) next();
       // A finished music flake gives way to the next once enough sound has been heard.
-      if (music && !autoHeld() && until === 0 && !journal.open && heardMs > MUSIC_HOLD_MS) next();
+      if (music && !revisited && !autoHeld() && until === 0 && !journal.open && heardMs > MUSIC_HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {

@@ -30,8 +30,10 @@ export interface MusicFrame {
 
 const MIN_HZ = 30; // below: rumble, handling noise, DC
 const MAX_HZ = 14000; // above: hiss
-const GATE_DB = 9; // above the noise floor before the sound counts
+const GATE_DB = 12; // above the noise floor before the sound counts (9 let breathing count)
+const STEADY_DB = 0.9; // a level that wavers less than this (mean, dB) is steady noise, not music
 const RANGE_DB = 30; // below the recent peak, where a level reads 0
+const PEAK_FALL_DB = 6; // per second: how fast the gain recovers after a loud knock
 const BAND_COUNT = 24;
 
 const SILENT: MusicFrame = {
@@ -55,6 +57,9 @@ export class MusicInput {
   private audio: HTMLAudioElement | null = null;
   private url: string | null = null;
   private floor = -80; // dB: the noise floor, tracked from the quietest frames
+  private lastAll = -140; // dB: the latest level of the whole band, for state()
+  private mean: number | null = null; // dB: the level, averaged over about a second
+  private waver = 3; // dB: how far the level strays from that average, averaged too
   private peak = -40; // dB: the recent loudest band, so levels read the same for quiet and loud music
   private bassAvg = 0;
   private lastBeat = -Infinity;
@@ -80,6 +85,22 @@ export class MusicInput {
     if (!this.ctx) {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctx();
+      const ctx = this.ctx;
+      ctx.onstatechange = () => {
+        if (ctx.state !== 'running' && ctx.state !== 'closed' && this.kind) void ctx.resume().catch(() => {});
+      };
+    }
+    // Started without a click (the microphone coming back after a reload), the
+    // browser may hold the sound until the first click or key.
+    if (this.ctx.state === 'suspended') {
+      const ctx = this.ctx;
+      const go = () => {
+        void ctx.resume().catch(() => {});
+        removeEventListener('pointerdown', go, true);
+        removeEventListener('keydown', go, true);
+      };
+      addEventListener('pointerdown', go, true);
+      addEventListener('keydown', go, true);
     }
     if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
     const a = this.ctx.createAnalyser();
@@ -110,6 +131,8 @@ export class MusicInput {
     this.kind = 'mic';
     this.title = 'Microphone';
     this.floor = -80;
+    this.mean = null;
+    this.waver = 3;
     this.peak = -120; // rises to the first sound at once
     this.onChange?.();
   }
@@ -130,6 +153,8 @@ export class MusicInput {
     this.kind = 'file';
     this.title = file.name.replace(/\.[^.]+$/, '');
     this.floor = -100; // a file's silence is digital silence
+    this.mean = null;
+    this.waver = 3;
     this.peak = -120;
     audio.onended = () => this.onChange?.();
     audio.onpause = audio.onplay = () => this.onChange?.();
@@ -167,6 +192,27 @@ export class MusicInput {
     if (was) this.onChange?.();
   }
 
+  /** The microphone's name as the system gives it, if listening to one. */
+  get micName() {
+    return this.stream?.getAudioTracks()[0]?.label ?? '';
+  }
+
+  /** What the input is doing, for finding out why it hears nothing (window.musicIn.state() in the console). */
+  state() {
+    const t = this.stream?.getAudioTracks()[0];
+    const r = (x: number) => Math.round(x * 10) / 10;
+    return {
+      kind: this.kind,
+      context: this.ctx?.state ?? null,
+      track: t ? { label: t.label, readyState: t.readyState, muted: t.muted, enabled: t.enabled } : null,
+      levelDb: r(this.lastAll),
+      waverDb: r(this.waver),
+      floorDb: r(this.floor),
+      gateDb: r(this.floor + GATE_DB),
+      peakDb: r(this.peak),
+    };
+  }
+
   /** Analyse the latest audio. `now` in ms. */
   read(now: number): MusicFrame {
     const a = this.analyser;
@@ -189,18 +235,25 @@ export class MusicInput {
     const db = (p: number) => 10 * Math.log10(p + 1e-14);
     const level = (p: number) => Math.min(1, Math.max(0, (db(p) - this.peak + RANGE_DB) / RANGE_DB));
 
-    // The whole audible band sets the level; the noise floor follows the quietest
-    // frames at once and creeps up slowly, so steady room noise stops counting
-    // while a song's loud passages never become the floor.
+    // The whole audible band sets the level. The noise floor sinks toward quieter
+    // frames over about a second (one quiet frame doesn't drag it down, which made
+    // the room's own noise count), rises under sound near it, and rises faster
+    // under a steady sound above the gate (a fan, hiss: noise wavers little, music
+    // a lot). It never rises under music, which it used to reach after about 45 s.
     const all = db(power(MIN_HZ, MAX_HZ));
-    if (all < this.floor) this.floor = Math.max(-120, all);
-    else this.floor = Math.min(-45, this.floor + 0.4 * dt);
+    this.lastAll = all;
+    const k = Math.min(1, dt);
+    this.mean = this.mean === null ? all : this.mean + (all - this.mean) * k;
+    this.waver += (Math.abs(all - this.mean) - this.waver) * k;
+    if (all < this.floor) this.floor = Math.max(-120, this.floor + (all - this.floor) * k);
+    else if (all <= this.floor + GATE_DB) this.floor = Math.min(-45, this.floor + 1 * dt);
+    else if (this.waver < STEADY_DB) this.floor = Math.min(-45, this.floor + 3 * dt);
     // Sounding: over the gate. How loud: against the recent peak (an automatic
     // gain), which falls back slowly in quiet passages but never into the noise.
     const sounding = all > this.floor + GATE_DB;
     const loudest = Math.max(all, db(power(MIN_HZ, 160)), db(power(400, 2500)), db(power(2500, MAX_HZ)));
     if (sounding && loudest > this.peak) this.peak = loudest;
-    else this.peak = Math.max(this.floor + GATE_DB + RANGE_DB / 2, this.peak - 2 * dt);
+    else this.peak = Math.max(this.floor + GATE_DB + RANGE_DB / 2, this.peak - PEAK_FALL_DB * dt);
     const energy = sounding ? Math.max(0.05, level(power(MIN_HZ, MAX_HZ))) : 0;
     const bassP = power(MIN_HZ, 160);
     const bass = level(bassP);

@@ -1958,11 +1958,10 @@ body.globe #hud {
   background: rgba(160, 190, 220, 0.2);
 }
 
-/* The Music tab: Auto, Steer, the flake's own sound and Previous don't apply there. */
+/* The Music tab: Auto, Steer and the flake's own sound don't apply there. */
 body.music #auto,
 body.music #steer,
-body.music #transport #sound,
-body.music #transport #back {
+body.music #transport #sound {
   display: none;
 }
 
