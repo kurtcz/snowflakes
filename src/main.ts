@@ -525,10 +525,21 @@ async function main() {
   };
 
   // Controls.
+  // A setting's button reads "Light: Rheinberg"; on phones only "Light", so the bar
+  // takes fewer rows (style.css hides .label-value; the menu shows the choice).
+  const setLabel = (b: HTMLButtonElement, key: string, value: string) => {
+    const v = document.createElement('span');
+    v.className = 'label-value';
+    v.textContent = value;
+    b.replaceChildren(key, v);
+  };
   // Steer: the diagram becomes a pad; the next flake grows in the weather set there.
   const steerBtn = document.querySelector<HTMLButtonElement>('#steer')!;
   const autoBtn = document.querySelector<HTMLButtonElement>('#auto')!;
-  const syncAuto = () => (autoBtn.textContent = auto ? 'Auto: on' : 'Auto: off');
+  const syncAuto = () => {
+    setLabel(autoBtn, 'Auto', auto ? ': on' : ': off');
+    autoBtn.setAttribute('aria-pressed', String(auto));
+  };
   syncAuto();
   // Picking a flake to look at (history, the journal) stops Auto, and Steer won't turn it back on.
   const stopAuto = () => {
@@ -601,7 +612,7 @@ async function main() {
   const detailBtn = document.querySelector<HTMLButtonElement>('#detail')!;
   const syncDetail = () => {
     const n = newFlakeN();
-    detailBtn.textContent = `Detail: ${setting === 'auto' && queryN === null ? 'Auto' : detailName(n)}`;
+    setLabel(detailBtn, 'Detail', `: ${setting === 'auto' && queryN === null ? 'Auto' : detailName(n)}`);
     detailBtn.title =
       `Lattice ${n}×${n}${setting === 'auto' ? ' (measured for this GPU)' : ''}; finer is slower` +
       (timeLimit ? `. Growth stops after ${timeLimitName(timeLimit)}` : '') +
@@ -667,7 +678,7 @@ async function main() {
   // Light: Photo, Dark field, Rheinberg or Frosted (L steps through them). Only the shading changes.
   const lightBtn = document.querySelector<HTMLButtonElement>('#light')!;
   const syncLight = () => {
-    lightBtn.textContent = `Light: ${LIGHTS[light].label}`;
+    setLabel(lightBtn, 'Light', `: ${LIGHTS[light].label}`);
     lightBtn.title = `${LIGHTS[light].title} (L)`;
     document.body.classList.toggle('bright', LIGHTS[light].key === 'frost');
   };

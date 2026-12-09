@@ -147,13 +147,26 @@ button[aria-pressed='true'] {
     flex-wrap: nowrap; /* one column: wrapping would size it to the widest row */
     align-items: stretch;
   }
-  #controls {
+  #hud #controls { /* #hud: the plain #controls rule further down would win otherwise */
     justify-content: flex-end;
     flex-wrap: wrap;
     gap: 5px;
   }
   #controls button {
     padding: 6px 10px;
+  }
+  /* Narrow phones (iPhone mini, SE, 390px ones): a little less padding keeps the bar to two rows. */
+  @media (max-width: 400px) {
+    #hud #controls {
+      gap: 4px;
+    }
+    #controls button {
+      padding: 6px 7px;
+    }
+  }
+  /* "Light", not "Light: Rheinberg": the menus show the choice, Auto its pressed state. */
+  #controls .label-value {
+    display: none;
   }
   /* About as a round "i" at the start of the first row (the shortest), so it never
      takes a row of its own. Its name stays "About" for screen readers. */
@@ -336,6 +349,17 @@ body.sky #rewind, body.fall #rewind {
   }
   #controls button {
     padding: 5px 10px;
+  }
+  /* About as the round "i", as on phones held upright: one row, not a lone About. */
+  #controls #about {
+    order: -1;
+    width: 28px;
+    padding: 5px 0;
+    font-size: 0;
+  }
+  #controls #about::before {
+    content: 'i';
+    font: italic 600 15px/16.8px Georgia, 'Times New Roman', serif;
   }
 }
 button {
