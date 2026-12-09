@@ -3,6 +3,10 @@
 How each platform is built and shipped. Prerequisites and dev commands are in
 the README (Native apps). Run everything from the repo root.
 
+The code lives on GitHub at `kurtcz/snowflakes` (`origin`); push `main` there with
+`git push origin main`. Pushing publishes nothing: each platform below is built and
+shipped by hand.
+
 **One build at a time.** Every build below writes the web part of the app to
 `dist/` (Tauri runs `npm run build` first). Two builds at once can put a
 half-built page into an app.
@@ -26,7 +30,7 @@ before a store upload.
 ## Web (Cloudflare Pages)
 
 Project `snowflakes` on Cloudflare Pages, live at https://snowflakes-4pl.pages.dev.
-Direct upload with wrangler (no git integration; the repo has no remote):
+Direct upload with wrangler (Pages has no git integration: pushing to GitHub does not deploy):
 
 ```bash
 npm run build
