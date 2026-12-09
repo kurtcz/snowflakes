@@ -61,7 +61,7 @@ export class FlakeSound {
   /** Called when the setting or the audio's state changes (to sync a button). */
   onChange: ((on: boolean, blocked: boolean) => void) | null = null;
 
-  /** opts.defaultOn: on when the player has never set it (The Fall, where the wind is half the feel). */
+  /** opts.defaultOn: on when the player has never set it (The Fall, the native apps). */
   constructor(opts: { defaultOn?: boolean } = {}) {
     if (opts.defaultOn && localStorage.getItem(STORAGE) === null) this.on = true;
     // A stored "on" tries to start at once: it plays where the browser allows

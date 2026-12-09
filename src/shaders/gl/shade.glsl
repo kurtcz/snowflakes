@@ -19,6 +19,7 @@ out vec4 outColor;
 #define V_RINGS uV[3]
 #define V_LIGHT uV[4].x
 #define V_RIME uV[4].y
+#define V_CENTRE uV[4].zw
 
 vec4 texel(ivec2 c) {
   int n = int(V_N);
@@ -137,7 +138,7 @@ vec3 background(vec2 q) {
 
 void main() {
   float minRes = min(V_RES.x, V_RES.y);
-  vec2 q = (gl_FragCoord.xy - 0.5 * V_RES) / (0.5 * minRes);
+  vec2 q = (gl_FragCoord.xy - 0.5 * V_RES) / (0.5 * minRes) - V_CENTRE;
 
   float cr = cos(V_ROT);
   float sr = sin(V_ROT);

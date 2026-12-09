@@ -20,6 +20,8 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(Bridge(), "SnowflakesAndroid")
+    // The flake's sound is on by default in the app: let it start without a first tap.
+    webView.settings.mediaPlaybackRequiresUserGesture = false
   }
 
   /**

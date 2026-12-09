@@ -15,7 +15,7 @@ struct View {
   bokeh: f32,    // out-of-focus highlight strength
   ringW: f32,    // growth ridge height
   rings: vec4f,  // attach steps of growth transitions (0 = unused)
-  extra: vec4f,  // x: light (0 photograph, 1 dark field, 2 Rheinberg, 3 frosted glass), y: rime (0–1)
+  extra: vec4f,  // x: light (0 photograph, 1 dark field, 2 Rheinberg, 3 frosted glass), y: rime (0–1), zw: flake centre (screen units, y up)
 };
 
 @group(0) @binding(0) var<uniform> V: View;
@@ -175,6 +175,7 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let minRes = min(V.res.x, V.res.y);
   var q = (frag.xy - 0.5 * V.res) / (0.5 * minRes);
   q.y = -q.y;
+  q -= V.extra.zw; // the flake, and the light behind it, sit where the layout puts them
 
   let cr = cos(V.rot);
   let sr = sin(V.rot);

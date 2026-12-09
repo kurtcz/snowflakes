@@ -198,7 +198,9 @@ async function main() {
   const steerRingRadii = (codes: Code[]) => steerRings(codes).map((f) => f * stopRadius);
 
   // The flake plays itself (src/sound.ts): the weather at a radius fraction picks each note.
-  const sound = new FlakeSound({ defaultOn: fallMode });
+  // On by default in The Fall (the wind is half the feel) and in the apps; the web page
+  // stays quiet until asked, as browsers would hold the sound until a click anyway.
+  const sound = new FlakeSound({ defaultOn: fallMode || native });
   const weatherAt = (f: number): WeatherPoint => {
     if (steer) return dequantize(padPath(steer.codes)[Math.min(BUCKETS - 1, Math.floor(f * BUCKETS))]);
     const i = recipe.stages.findIndex((st) => f < st.until);
@@ -435,6 +437,45 @@ async function main() {
   };
   new ResizeObserver(resize).observe(canvas);
   resize();
+
+  // On a phone (and any portrait screen) the controls stack up under the flake and the
+  // mode bar sits over it, while the middle of the screen is free: draw the flake in
+  // the band between them, smaller if the band is short. Only the
+  // main page, and only on screen: saved stills and videos stay centred.
+  let fit = { centre: [0, 0] as [number, number], scale: 1 };
+  const layoutModes = ['puzzle', 'sky', 'fall', 'map', 'globe'];
+  const measureFit = () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const body = document.body.classList;
+    if ((h <= w && !mobile) || layoutModes.some((m) => body.contains(m))) {
+      fit = { centre: [0, 0], scale: 1 };
+      return;
+    }
+    // The Steer pad and the journal reshape the HUD for a while: keep the flake still.
+    if (body.contains('journal-open') || document.querySelector('#nakaya.steer')) return;
+    const top = (document.querySelector('#modes')?.getBoundingClientRect().bottom ?? 0) + 4;
+    const bottom = document.querySelector('#hud')!.getBoundingClientRect().top + 8; // the HUD's own padding
+    const band = Math.max(80, bottom - top);
+    const half = 0.5 * Math.min(w, h); // one screen unit, in CSS pixels
+    const flakeHalf = half / 1.08; // the view leaves 8% around the grown flake
+    fit = {
+      centre: [0, (0.5 * h - 0.5 * (top + bottom)) / half],
+      scale: Math.max(1, flakeHalf / (0.5 * band)),
+    };
+  };
+  const fitObserver = new ResizeObserver(measureFit);
+  fitObserver.observe(document.querySelector('#hud')!);
+  fitObserver.observe(canvas);
+  requestAnimationFrame(() => {
+    const modes = document.querySelector('#modes');
+    if (modes) fitObserver.observe(modes);
+    measureFit();
+  });
+  const screenView = (): ViewParams => {
+    const v = view();
+    return { ...v, viewRadius: v.viewRadius * fit.scale, centre: fit.centre };
+  };
 
   // Controls.
   // Steer: the diagram becomes a pad; the next flake grows in the weather set there.
@@ -1288,7 +1329,7 @@ async function main() {
     // waits for the next committed bucket: the flight keeps its frame rate on slow GPUs.
     const held = flying && steer?.live && bucketAhead(stats.radius / stopRadius) >= steer.codes.length;
     inFlight++;
-    engine.frame(!grow || held ? 0 : stepsPerFrame, view()).then(() => inFlight--);
+    engine.frame(!grow || held ? 0 : stepsPerFrame, screenView()).then(() => inFlight--);
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
     if (phase !== 'fadeOut')

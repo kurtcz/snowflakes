@@ -38,6 +38,9 @@ export interface ViewParams {
   light?: number;
   /** Rime, 0–1: frozen droplets on the ice (The Fall). */
   rime?: number;
+  /** Where the flake sits on screen, in screen units (half the short side), y up;
+   *  absent: the middle. On screen only, so the flake clears the controls. */
+  centre?: [number, number];
 }
 
 export interface Stats {
@@ -162,7 +165,7 @@ export function shadeUniforms(width: number, height: number, n: number, v: ViewP
     v.massRef, v.relief, v.hue, v.rotation,
     v.seed % 65536, L.film, L.bokeh, L.ringW,
     ...rings,
-    v.light ?? 0, v.rime ?? 0, 0, 0,
+    v.light ?? 0, v.rime ?? 0, v.centre?.[0] ?? 0, v.centre?.[1] ?? 0,
   ]);
 }
 
@@ -172,7 +175,7 @@ export function postUniforms(width: number, height: number, v: ViewParams): Floa
   return new Float32Array([
     width, height, L.dof, v.fade,
     Math.cos(L.tilt), Math.sin(L.tilt), L.focus, v.time,
-    0.012, 0.35, 0, 0,
+    0.012, 0.35, v.centre?.[0] ?? 0, v.centre?.[1] ?? 0,
   ]);
 }
 

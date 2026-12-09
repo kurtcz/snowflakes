@@ -155,6 +155,18 @@ button[aria-pressed='true'] {
   #controls button {
     padding: 6px 10px;
   }
+  /* About as a round "i" at the start of the first row (the shortest), so it never
+     takes a row of its own. Its name stays "About" for screen readers. */
+  #controls #about {
+    order: -1;
+    width: 30px;
+    padding: 6px 0;
+    font-size: 0;
+  }
+  #controls #about::before {
+    content: 'i';
+    font: italic 600 15px/16.8px Georgia, 'Times New Roman', serif;
+  }
 }
 /* Rewind: the growth bar fills as the flake grows; drag it back to rewind. */
 /* One row of fixed height, so the Branch button taking the readout's place
@@ -302,8 +314,29 @@ body.sky #rewind, body.fall #rewind {
 }
 #controls {
   display: flex;
+  flex-wrap: wrap; /* rows, rather than squeezed buttons, when they don't fit in one */
+  justify-content: flex-end;
   gap: 8px;
   pointer-events: auto;
+}
+#controls button {
+  white-space: nowrap;
+}
+/* Phones on their side: the screen is short, so the weather diagram steps aside
+   (it comes back as the pad while steering) and the flake keeps its room. */
+@media (orientation: landscape) and (max-height: 500px) {
+  #nakaya:not(.steer) {
+    display: none;
+  }
+  #hud {
+    gap: 6px 12px;
+  }
+  #controls {
+    gap: 5px;
+  }
+  #controls button {
+    padding: 5px 10px;
+  }
 }
 button {
   background: rgba(160, 190, 220, 0.08);
@@ -622,7 +655,6 @@ body.puzzle #view {
   top: max(10px, env(safe-area-inset-top));
   left: max(12px, env(safe-area-inset-left));
   display: flex;
-  gap: 2px;
   padding: 3px;
   border-radius: 999px;
   background: rgba(6, 12, 22, 0.55);
@@ -630,7 +662,13 @@ body.puzzle #view {
   backdrop-filter: blur(8px);
   z-index: 2;
 }
-#modes > * {
+#modes .track {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  border-radius: 999px;
+}
+#modes .track > * {
   padding: 4px 11px;
   border-radius: 999px;
   color: #9fb3c8;
@@ -648,14 +686,52 @@ body.puzzle #view {
 #modes .short {
   display: none;
 }
+/* Arrows on a cut-off edge of the row (only when it scrolls, see below). */
+#modes .more {
+  display: none;
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 30px;
+  padding: 0 0 3px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(6, 12, 22, 0.8);
+  backdrop-filter: none;
+  color: #eaf4ff;
+  font-size: 22px;
+  line-height: 1;
+}
+#modes .more-prev {
+  left: 3px;
+}
+#modes .more-next {
+  right: 3px;
+}
+#modes.more-left .more-prev,
+#modes.more-right .more-next {
+  display: block;
+}
+/* The tabs fade out under an arrow, so a cut tab reads as "more this way". */
+#modes.more-right .track {
+  mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent calc(100% - 28px));
+}
+#modes.more-left .track {
+  mask-image: linear-gradient(to left, #000 calc(100% - 64px), transparent calc(100% - 28px));
+}
+#modes.more-left.more-right .track {
+  mask-image: linear-gradient(to right, transparent 28px, #000 64px, #000 calc(100% - 64px), transparent calc(100% - 28px));
+}
 /* Phones: short labels, so the row fits; it scrolls rather than leaks if it still doesn't. */
 @media (max-width: 560px) {
   #modes {
     max-width: calc(100vw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)) - 8px);
+  }
+  #modes .track {
     overflow-x: auto;
     scrollbar-width: none;
   }
-  #modes::-webkit-scrollbar {
+  #modes .track::-webkit-scrollbar {
     display: none;
   }
   #modes .full {

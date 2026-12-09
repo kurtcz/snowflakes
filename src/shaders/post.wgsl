@@ -10,8 +10,7 @@ struct Post {
   time: f32,
   grain: f32,
   bloom: f32,
-  _p0: f32,
-  _p1: f32,
+  centre: vec2f, // flake centre (screen units, y up)
 };
 
 @group(0) @binding(0) var<uniform> P: Post;
@@ -49,7 +48,7 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   q.y = -q.y;
 
   // Circle of confusion from distance to the (tilted) plane of focus.
-  let coc = min(P.dof * minRes * abs(dot(q, P.tilt) - P.focus), 0.012 * minRes);
+  let coc = min(P.dof * minRes * abs(dot(q - P.centre, P.tilt) - P.focus), 0.012 * minRes);
   var col = fetch(frag.xy);
   if (coc > 0.6) {
     // Golden-angle disc gather; a per-pixel rotation hides the sampling pattern.

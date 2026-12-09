@@ -12,6 +12,7 @@ out vec4 outColor;
 #define P_TIME uP[1].w
 #define P_GRAIN uP[2].x
 #define P_BLOOM uP[2].y
+#define P_CENTRE uP[2].zw
 
 float hash2(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -29,7 +30,7 @@ void main() {
   float minRes = min(P_RES.x, P_RES.y);
   vec2 q = (frag - 0.5 * P_RES) / (0.5 * minRes);
 
-  float coc = min(P_DOF * minRes * abs(dot(q, P_TILT) - P_FOCUS), 0.012 * minRes);
+  float coc = min(P_DOF * minRes * abs(dot(q - P_CENTRE, P_TILT) - P_FOCUS), 0.012 * minRes);
   vec3 col = fetchScene(frag);
   if (coc > 0.6) {
     float rot = hash2(frag) * 6.2831853;

@@ -54,6 +54,9 @@ export function initNav(current: Mode) {
   const nav = document.createElement('nav');
   nav.id = 'modes';
   nav.setAttribute('aria-label', 'Demo and prototypes');
+  // The tabs scroll inside the pill when they don't fit (phones); the pill itself stays put.
+  const track = document.createElement('div');
+  track.className = 'track';
   for (const e of ENTRIES) {
     const here = e.mode === current;
     const item = document.createElement(here ? 'span' : 'a');
@@ -68,7 +71,32 @@ export function initNav(current: Mode) {
     item.title = e.title;
     if (here) item.setAttribute('aria-current', 'page');
     else (item as HTMLAnchorElement).href = location.pathname + (e.query ? `?${e.query}` : '');
-    nav.append(item);
+    track.append(item);
   }
+  // A cut-off edge fades out and carries an arrow that pages the row that way.
+  const arrow = (dir: -1 | 1) => {
+    const b = document.createElement('button');
+    b.className = dir < 0 ? 'more more-prev' : 'more more-next';
+    b.type = 'button';
+    b.tabIndex = -1; // the links themselves are reachable by keyboard
+    b.setAttribute('aria-hidden', 'true');
+    b.textContent = dir < 0 ? '‹' : '›';
+    b.addEventListener('click', () => track.scrollBy({ left: dir * track.clientWidth * 0.7, behavior: 'smooth' }));
+    return b;
+  };
+  nav.append(track, arrow(-1), arrow(1));
   document.body.append(nav);
+
+  const sync = () => {
+    const max = track.scrollWidth - track.clientWidth;
+    nav.classList.toggle('more-left', track.scrollLeft > 2);
+    nav.classList.toggle('more-right', track.scrollLeft < max - 2);
+  };
+  track.addEventListener('scroll', sync, { passive: true });
+  new ResizeObserver(sync).observe(track);
+  // Open with the current tab in view (the last prototypes start off-screen on a phone).
+  const here = track.querySelector<HTMLElement>('[aria-current]');
+  if (here && here.offsetLeft + here.offsetWidth > track.clientWidth)
+    track.scrollLeft = here.offsetLeft - (track.clientWidth - here.offsetWidth) / 2;
+  sync();
 }
