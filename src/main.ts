@@ -284,10 +284,12 @@ async function main() {
   let heardMs = 0; // sound heard since the flake finished
   // The visualizer's camera and light, on screen only (saved pictures stay as grown).
   const cam = { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0] as [number, number], hue: 0, kick: 0, go: 0 };
-  // Snowflakes tab: the player's own pan and zoom (gestures, wheel, drag), on screen only.
+  // Snowflakes and Today's flake tabs: the player's own pan and zoom (gestures, wheel, drag), on screen only.
   // zoom scales the view radius (below 1 is closer); pan moves the flake, in screen units, y up.
   const look = { zoom: 1, pan: [0, 0] as [number, number], home: false, frame: 0 };
   let resetLook = () => {}; // set once Auto's holds exist
+  let lookBase = 1; // the view radius before fit and zoom, as last drawn
+  let lookTouched = -1e9; // when a gesture last moved the view
   let lightChanged = 0;
   let beatLight = true; // the music tab's light follows the beat until one is picked
   const heardWeather = (): WeatherPoint =>
@@ -626,6 +628,7 @@ async function main() {
     const v = view();
     if (!music) {
       easeLookHome();
+      lookBase = v.viewRadius;
       return {
         ...v,
         viewRadius: v.viewRadius * fit.scale * look.zoom,
@@ -678,12 +681,13 @@ async function main() {
   };
   syncAuto();
 
-  // Pan and zoom on the Snowflakes tab. Gestures first: pinch and two-finger drag on a
+  // Pan and zoom on the Snowflakes and Today's flake tabs. Gestures first: pinch and two-finger drag on a
   // touch screen; on a trackpad pinch zooms and a two-finger swipe pans (Safari's own
   // gesture events as well, for the Mac app). A mouse wheel zooms, a drag pans. Zooming
   // in holds Auto on this flake; a click while zoomed glides back instead of starting
-  // the next one, and so does a new flake or 0.
-  const lookable = !prototype && !musicMode;
+  // the next one, and so does a new flake or 0. Today's flake is picked by the forecast,
+  // but the player may still look closer at it.
+  const lookable = (!prototype || skyMode) && !musicMode;
   const MAX_MAG = 8;
   const zoomedIn = () => look.zoom < 0.999 || Math.hypot(look.pan[0], look.pan[1]) > 0.01;
   const syncLookHold = () => holdAuto('look', 0, zoomedIn() && !look.home);
@@ -703,16 +707,44 @@ async function main() {
     look.pan = [look.pan[0] * (1 - k), look.pan[1] * (1 - k)];
     if (Math.abs(1 - look.zoom) < 0.002 && Math.hypot(look.pan[0], look.pan[1]) < 0.002) resetLook();
   }
+  // Backbuffer: the canvas keeps the last frame the GPU finished, and between frames
+  // the compositor moves and scales it to where the gesture is now. Pan and zoom then
+  // follow the fingers at the display's rate however long growing keeps the GPU busy;
+  // each new frame, drawn at the gesture's latest view, takes the stretch back out.
+  // A flake point shows at centre + w / radius, so going from the view drawn (a) to
+  // the view wanted (b) is a scale of a.r / b.r about the middle and a shift.
+  let shown: { c: [number, number]; r: number } | null = null;
+  const shift = [0, 0]; // the shift applied now, in px, so the canvas can be found under it
+  const syncBackbuffer = () => {
+    if (!lookable || !shown || music) {
+      shift[0] = shift[1] = 0;
+      if (canvas.style.transform) canvas.style.transform = '';
+      return;
+    }
+    const r = lookBase * fit.scale * look.zoom;
+    const k = shown.r / r;
+    const tx = fit.centre[0] + look.pan[0] - k * shown.c[0];
+    const ty = fit.centre[1] + look.pan[1] - k * shown.c[1];
+    const half = 0.5 * Math.min(canvas.clientWidth, canvas.clientHeight);
+    const still = Math.abs(k - 1) < 1e-4 && Math.abs(tx) * half < 0.05 && Math.abs(ty) * half < 0.05;
+    shift[0] = still ? 0 : tx * half;
+    shift[1] = still ? 0 : -ty * half;
+    const t = still ? '' : `translate(${shift[0]}px, ${shift[1]}px) scale(${k})`;
+    if (canvas.style.transform !== t) canvas.style.transform = t;
+  };
+  /** The canvas's own box, as laid out, without the backbuffer's shift and scale. */
+  const canvasBox = () => {
+    const r = canvas.getBoundingClientRect();
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    return { cx: r.left + r.width / 2 - shift[0], cy: r.top + r.height / 2 - shift[1], half: 0.5 * Math.min(w, h) };
+  };
   // A point on the canvas, in screen units from its middle, y up.
   const toUnits = (x: number, y: number): [number, number] => {
-    const r = canvas.getBoundingClientRect();
-    const half = 0.5 * Math.min(r.width, r.height);
-    return [(x - r.left - r.width / 2) / half, -(y - r.top - r.height / 2) / half];
+    const b = canvasBox();
+    return [(x - b.cx) / b.half, -(y - b.cy) / b.half];
   };
-  const unitsPerPx = () => {
-    const r = canvas.getBoundingClientRect();
-    return 2 / Math.min(r.width, r.height);
-  };
+  const unitsPerPx = () => 1 / canvasBox().half;
   // The flake may go off to the side, but never out of reach.
   const clampPan = () => {
     const lim = 1 / look.zoom - 1 + 0.3;
@@ -730,6 +762,8 @@ async function main() {
     // All the way out: glide back to the middle.
     if (look.zoom >= 1) look.home = true;
     syncLookHold();
+    syncBackbuffer();
+    lookTouched = performance.now();
   };
   const panBy = (dxPx: number, dyPx: number) => {
     look.home = false;
@@ -737,6 +771,8 @@ async function main() {
     look.pan = [look.pan[0] + dxPx * u, look.pan[1] - dyPx * u];
     clampPan();
     syncLookHold();
+    syncBackbuffer();
+    lookTouched = performance.now();
   };
   let dragged = false; // the click that ends a drag or pinch doesn't start a new flake
   if (lookable) {
@@ -1127,7 +1163,7 @@ async function main() {
   const diagram = document.querySelector('#nakaya')!;
   diagram.before(nowRow);
   nowRow.append(diagram, spectrum, document.querySelector('#transport')!);
-  canvas.addEventListener('click', () => !prototype && !musicMode && !lookClick() && next());
+  canvas.addEventListener('click', () => !lookClick() && !prototype && !musicMode && next());
   backBtn.onclick = (e) => {
     e.stopPropagation();
     if (historyIndex() > 0) history.back();
@@ -2096,8 +2132,11 @@ async function main() {
 
     // Adapt the simulation budget: grow while the GPU keeps up with the display,
     // back off when the previous frame's work spilled into the next refresh.
+    // During a gesture the budget holds still and only half of it runs: the GPU
+    // also has to move the backbuffer on screen, and it needs room to do that.
+    const gesturing = now - lookTouched < 250;
     if (skipped > 0) stepsPerFrame = Math.max(8, Math.floor(stepsPerFrame * 0.8));
-    else stepsPerFrame = Math.min(1024, Math.ceil(stepsPerFrame * 1.06));
+    else if (!gesturing) stepsPerFrame = Math.min(1024, Math.ceil(stepsPerFrame * 1.06));
     skipped = 0;
     if (saver) stepsPerFrame = Math.min(stepsPerFrame, saverSteps(stats.radius));
 
@@ -2132,7 +2171,7 @@ async function main() {
     lastFrame = now;
     // Music: only sound grows the flake, faster the louder; silence, nothing.
     const loud = music && steer?.live ? (mf.sounding ? 0.2 + 0.8 * mf.energy : 0) : 1;
-    const steps = !grow || held ? 0 : Math.round(stepsPerFrame * loud);
+    const steps = !grow || held ? 0 : Math.round(stepsPerFrame * loud * (gesturing ? 0.5 : 1));
     const v = screenView();
     // The film grain moves with time; a still picture keeps the grain it has.
     const key = JSON.stringify({ ...v, time: 0, w: canvas.width, h: canvas.height, n: engine.n, s: stats.grown, r: stats.radius }, (_, x) =>
@@ -2149,7 +2188,12 @@ async function main() {
       lastDraw = now;
       fpsFrames++;
       inFlight++;
-      engine.frame(steps, v).then(() => inFlight--);
+      const drawn = { c: v.centre as [number, number], r: v.viewRadius };
+      engine.frame(steps, v).then(() => {
+        inFlight--;
+        shown = drawn;
+        syncBackbuffer();
+      });
     }
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
