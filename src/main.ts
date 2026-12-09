@@ -283,7 +283,7 @@ async function main() {
   let acc = { t: 0, s: 0, w: 0 }; // the weather heard since the last bucket, weighted by loudness
   let heardMs = 0; // sound heard since the flake finished
   // The visualizer's camera and light, on screen only (saved pictures stay as grown).
-  const cam = { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0] as [number, number], hue: 0, kick: 0 };
+  const cam = { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0] as [number, number], hue: 0, kick: 0, go: 0 };
   let lightChanged = 0;
   let beatLight = true; // the music tab's light follows the beat until one is picked
   const heardWeather = (): WeatherPoint =>
@@ -743,7 +743,7 @@ async function main() {
       endListening();
       await how();
       // A new sound grows a new flake.
-      Object.assign(cam, { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0], hue: 0, kick: 0 });
+      Object.assign(cam, { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0], hue: 0, kick: 0, go: 0 });
       lightChanged = performance.now();
       setUntil(0);
       pending = null;
@@ -1804,22 +1804,28 @@ async function main() {
 
     // The camera: spins with the loudness and lurches on a beat, breathes in and out
     // (panning over the arms when close), and starts close on a small crystal.
+    // In silence (or with nothing to hear) its drift glides to a stop and every
+    // eased value settles exactly, so the view stops changing and the frame loop
+    // stops drawing, as it does for a grown flake in the other tabs.
     const e = mf.energy;
-    cam.t += dt * (0.08 + 0.9 * e);
+    const ease = (from: number, to: number, k: number) => (Math.abs(to - from) < 1e-3 ? to : from + (to - from) * Math.min(1, k));
+    cam.go = ease(cam.go, mf.sounding ? 1 : 0, dt / (mf.sounding ? 0.3 : 0.5));
+    if (cam.go < 0.01 && !mf.sounding) cam.go = 0;
+    cam.t += dt * cam.go * (0.08 + 0.9 * e);
     cam.kick = mf.kick;
     if (mf.beat) cam.spin += (Math.random() < 0.5 ? -1 : 1) * 0.5 * mf.bass;
-    cam.spin *= Math.exp(-dt / 0.6);
-    cam.rot += dt * (0.03 + 0.35 * e + cam.spin);
+    cam.spin = Math.abs(cam.spin) < 1e-3 ? 0 : cam.spin * Math.exp(-dt / 0.6);
+    cam.rot += dt * (cam.go * (0.03 + 0.35 * e) + cam.spin);
     const grown = Math.max(0.12, stats.radius / Math.max(1, framedRadius()));
     const fill = Math.min(1, Math.max(0.3, grown * 1.5));
-    cam.fill += (fill - cam.fill) * Math.min(1, dt / 1.5);
+    cam.fill = ease(cam.fill, fill, dt / 1.5);
     const breathe = 0.5 + 0.5 * Math.sin(cam.t * 0.37);
     const close = 0.3 * breathe * cam.fill; // only once the flake is big enough to look into
     const zoom = cam.fill * (1 - close) * (1 - 0.06 * cam.kick);
-    cam.zoom += (zoom - cam.zoom) * Math.min(1, dt / 0.25);
+    cam.zoom = ease(cam.zoom, zoom, dt / 0.25);
     const reach = 1.4 * close; // screen units, more the closer in
     cam.pan = [reach * Math.sin(cam.t * 0.23), reach * Math.cos(cam.t * 0.31)];
-    cam.hue += dt * (0.01 + 0.25 * mf.treble);
+    cam.hue += dt * cam.go * (0.01 + 0.25 * mf.treble);
 
     // The light changes on a beat, as the old visualizers changed their presets.
     const since = now - lightChanged;
@@ -1831,20 +1837,25 @@ async function main() {
   };
   // The spectrum, as bars with falling peaks.
   const peaks = new Float32Array(mf.bands.length);
+  let spectrumFlat = false; // drawn with every bar and peak at rest: nothing to redraw until a sound
   const drawSpectrum = () => {
     if (spectrum.hidden) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.round(spectrum.clientWidth * dpr);
     const h = Math.round(spectrum.clientHeight * dpr);
     if (!w || !h) return;
-    if (spectrum.width !== w || spectrum.height !== h) Object.assign(spectrum, { width: w, height: h });
+    const resized = spectrum.width !== w || spectrum.height !== h;
+    const flat = mf.bands.every((v) => v === 0) && peaks.every((v) => v === 0);
+    if (flat && spectrumFlat && !resized) return;
+    spectrumFlat = flat;
+    if (resized) Object.assign(spectrum, { width: w, height: h });
     const g = spectrum.getContext('2d')!;
     g.clearRect(0, 0, w, h);
     const n = mf.bands.length;
     const bw = w / n;
     for (let i = 0; i < n; i++) {
       const v = mf.bands[i];
-      peaks[i] = Math.max(v, peaks[i] - 0.012);
+      peaks[i] = Math.max(v, peaks[i] - 0.012, 0);
       const bh = Math.max(1 * dpr, v * h);
       g.fillStyle = `hsla(${200 - 170 * v}, 80%, ${60 + 20 * v}%, ${0.35 + 0.6 * v})`;
       g.fillRect(i * bw + dpr, h - bh, bw - 2 * dpr, bh);
@@ -1936,7 +1947,9 @@ async function main() {
     // In The Fall the 2D flight shares the GPU, so the crystal is drawn only a few
     // times a second (its spin and fading are CSS), with no steps while growth
     // waits for the next committed bucket: the flight keeps its frame rate on slow GPUs.
-    const held = flying && steer?.live && bucketAhead(stats.radius / stopRadius) >= steer.codes.length;
+    // Music holds the same way: the GPU would idle at the first bucket the sound has
+    // not paid for yet, so no steps are sent until it has.
+    const held = (flying || music) && steer?.live && bucketAhead(stats.radius / stopRadius) >= steer.codes.length;
     // Time limit: count time spent growing, frames skipped for a busy GPU included
     // (a background tab's gap is not growth), then stop at the steps grown so far;
     // the GPU freezes the flake at its next step.

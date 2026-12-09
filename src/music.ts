@@ -227,7 +227,7 @@ export class MusicInput {
     this.bassAvg = this.bassAvg ? this.bassAvg + (bassP - this.bassAvg) * Math.min(1, dt / 0.8) : bassP;
     const beat = sounding && bass > 0.15 && bassP > 1.6 * this.bassAvg && now - this.lastBeat > 280;
     if (beat) this.lastBeat = now;
-    this.kick = beat ? 1 : this.kick * Math.exp(-dt / 0.18);
+    this.kick = beat ? 1 : this.kick < 1e-3 ? 0 : this.kick * Math.exp(-dt / 0.18);
     return { energy, sounding, bass, mid, treble, brightness, kick: this.kick, beat, bands };
   }
 }
