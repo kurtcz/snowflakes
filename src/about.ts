@@ -1,7 +1,9 @@
 // About: a small card above its button, styled like the drop-down menus,
-// naming the app and its author. Closes on a click outside, Esc or resize.
+// naming the app, its version and its author. Closes on a click outside, Esc or resize.
 
 import { closeMenus } from './menu';
+// The app's version, as the native builds carry it (bump it in tauri.conf.json).
+import { version } from '../src-tauri/tauri.conf.json';
 
 export function about(button: HTMLButtonElement) {
   button.setAttribute('aria-haspopup', 'dialog');
@@ -35,11 +37,14 @@ export function about(button: HTMLButtonElement) {
     card.setAttribute('aria-label', 'About Snowflakes');
     const title = document.createElement('strong');
     title.textContent = 'Snowflakes';
+    const ver = document.createElement('p');
+    ver.className = 'version';
+    ver.textContent = `Version ${version}`;
     const blurb = document.createElement('p');
     blurb.textContent = 'Endless, physically grown snowflakes: no two alike.';
     const by = document.createElement('p');
     by.textContent = '© 2026 Tomáš Němec';
-    card.append(title, blurb, by);
+    card.append(title, ver, blurb, by);
     card.addEventListener('click', (e) => e.stopPropagation());
     document.body.append(card);
 

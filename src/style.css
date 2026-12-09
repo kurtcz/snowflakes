@@ -1528,6 +1528,11 @@ body.globe #hud {
   color: #b8c8d8;
   font-size: 0.9em;
 }
+.menu.about p.version {
+  color: #8a9cb0;
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
 .menu.message-card {
   padding: 12px 14px;
   width: min(320px, calc(100vw - 16px));

@@ -59,6 +59,7 @@ import { LIGHTS, loadLight, saveLight } from './light';
 import { closeMenus, dropdown } from './menu';
 import { about } from './about';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
+import { prepareSoundCapture } from './audiorec';
 import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
 
 const HOLD_MS = 7000;
@@ -735,21 +736,22 @@ async function main() {
   let exporting = false;
   let videoJob: AbortController | null = null;
   // A video whose save needs a fresh tap (a share sheet after a long export, iOS).
-  let readyVideo: { blob: Blob; name: string } | null = null;
+  let readyVideo: { blob: Blob; name: string; note?: string } | null = null;
   const syncSave = (progress?: string) => {
     saveBtn.textContent = progress ?? (readyVideo ? 'Save: video ready' : 'Save');
     saveBtn.title = videoJob ? 'Recording the growth video: open to stop' : 'Save a high-resolution PNG (S) or a video of the growth (V)';
   };
   syncSave();
-  const keepVideo = async (blob: Blob, name: string) => {
+  const keepVideo = async (blob: Blob, name: string, note?: string) => {
     try {
       const done = await saveFile(blob, name);
       readyVideo = null;
-      if (done) toast(done);
+      if (done && note) toast(`${done} · ${note}`, 4000);
+      else if (done || note) toast((done || note)!, note ? 4000 : undefined);
     } catch (err) {
       // Share sheets need a recent tap, and the export took a while: ask for one.
       if ((err as DOMException).name === 'NotAllowedError') {
-        readyVideo = { blob, name };
+        readyVideo = { blob, name, note };
         toast('Video ready: tap Save to keep it');
       } else exportFailed(err);
     }
@@ -769,6 +771,9 @@ async function main() {
       // Private mode.
     }
     const job = (videoJob = new AbortController());
+    // Browsers without AudioEncoder record the sound instead, which needs audio
+    // started by this tap (iOS): made now, before any await.
+    const capture = prepareSoundCapture();
     const of = lineage;
     const name = exportName('.mp4');
     syncSave();
@@ -822,11 +827,12 @@ async function main() {
           }
         : offscreen;
       try {
-        const blob = await encodeVideo({
+        const { blob, sound: withSound } = await encodeVideo({
           renderer,
           seconds,
           signal: job.signal,
           audio,
+          capture,
           onProgress: (f) => syncSave(`Video ${Math.floor(f * 100)}%`),
           frameView: (i, count) => {
             const t = (i / (count - 1)) * seconds;
@@ -840,7 +846,7 @@ async function main() {
           },
         });
         exporting = false;
-        await keepVideo(blob, name);
+        await keepVideo(blob, name, withSound ? undefined : 'no sound: this browser cannot encode audio');
       } finally {
         offscreen.dispose();
       }
@@ -850,6 +856,7 @@ async function main() {
     } finally {
       exporting = false;
       videoJob = null;
+      capture?.close().catch(() => {});
       phaseStart = performance.now(); // Auto shows the flake its full hold again
       syncSave();
     }
@@ -859,7 +866,7 @@ async function main() {
       ? [{ label: 'Stop the video', select: () => videoJob?.abort() }]
       : [
           ...(readyVideo
-            ? [{ label: 'Keep the video', hint: 'ready', select: () => readyVideo && void keepVideo(readyVideo.blob, readyVideo.name) }]
+            ? [{ label: 'Keep the video', hint: 'ready', select: () => readyVideo && void keepVideo(readyVideo.blob, readyVideo.name, readyVideo.note) }]
             : []),
           { label: 'Image', hint: 'PNG · S', title: 'High-resolution still, 4096 px on the long side', select: () => void saveImage() },
           { heading: videoSupported() ? 'Video of the growth (MP4)' : 'Video: not supported in this browser' },
@@ -891,11 +898,11 @@ async function main() {
 
   const toastEl = document.querySelector<HTMLDivElement>('#toast')!;
   let toastTimer = 0;
-  const toast = (msg: string) => {
+  const toast = (msg: string, ms = 1800) => {
     toastEl.textContent = msg;
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 1800);
+    toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), ms);
   };
 
   const copyText = async (text: string) => {

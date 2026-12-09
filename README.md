@@ -261,6 +261,9 @@ npx tauri android dev
 npx tauri android build --apk --target aarch64
 ```
 
+Release builds for every platform, and deploying the web app to Cloudflare
+Pages, are in [RELEASING.md](RELEASING.md).
+
 Before publishing, change `identifier` in `src-tauri/tauri.conf.json`
 (`com.snowflakes.generator` is a placeholder) and set `VITE_PUBLIC_URL` at
 build time to where the web app lives, so **Share** from the native app sends a
