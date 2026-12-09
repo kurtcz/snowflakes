@@ -6,7 +6,7 @@
 
 import { S_FULL, T_RANGE, recipeFromSeed, seedFromString, waterSaturation, type WeatherPoint } from './params';
 import { DOTS, decodePath, dequantize, padPath } from './steer';
-import { panelGrip } from './grip';
+import { hudNeed, panelGrip } from './grip';
 
 const KEY = 'snowflakes.journal.v1';
 /** The size the player dragged the album to: its width beside the flake, its height as a sheet. */
@@ -71,6 +71,7 @@ export class Journal {
   private list: HTMLOListElement;
   private empty: HTMLParagraphElement;
   private shownFor = '';
+  private fit: () => void;
   onChange?: () => void;
 
   constructor(private host: JournalHost) {
@@ -99,11 +100,11 @@ export class Journal {
     note.className = 'j-note';
     note.textContent = 'Kept in this browser only.';
     // Its width beside the flake (the HUD and info line keep clear of it), its height cap as a sheet;
-    // the widest beside the flake, the tallest as a sheet: the flake always keeps some room.
-    const { grip } = panelGrip({
+    // no wider than leaves the button bar its room, the tallest as a sheet: the flake always keeps some.
+    const { grip, reapply } = panelGrip({
       panel: this.panel,
       key: SIZE_KEY,
-      limits: () => ({ w: [260, Math.max(260, Math.min(760, innerWidth * 0.6))], h: [140, Math.max(140, innerHeight - 90)] }),
+      limits: () => ({ w: [260, Math.max(260, Math.min(760, innerWidth - hudNeed(2)))], h: [140, Math.max(140, innerHeight - 90)] }),
       apply: ({ w, h }) => {
         document.body.style.setProperty('--album-w', `${w ?? 356}px`);
         if (h) this.panel.style.setProperty('--album-h', `${h}px`);
@@ -111,6 +112,7 @@ export class Journal {
       },
     });
     grip.title = 'Drag to make the album bigger or smaller';
+    this.fit = reapply; // the button bar's room is known once it is laid out
     this.panel.append(grip, head, this.empty, this.list, note);
     // Typing a name must not reach the app's keys (Space, B, S…); clicks stay off the canvas.
     this.panel.addEventListener('keydown', (e) => {
@@ -142,6 +144,7 @@ export class Journal {
   show(focus?: string) {
     this.panel.hidden = false;
     document.body.classList.add('journal-open');
+    this.fit();
     this.render();
     if (focus) {
       const input = this.list.querySelector<HTMLInputElement>(`li[data-id="${CSS.escape(focus)}"] input`);

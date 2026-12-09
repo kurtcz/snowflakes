@@ -5,6 +5,26 @@
 /** Phones: docked panels become sheets over the lower part of the screen (as in style.css). */
 export const sheet = matchMedia('(max-width: 760px)');
 
+/**
+ * The width the button bar needs beside a docked panel: the left column (the
+ * weather pad and the status line) and the buttons beside it in `rows` rows (the
+ * album's bar wraps its buttons, Today's flake's keeps them on one), so a wide
+ * panel never squeezes the buttons up against the pad or under it.
+ */
+export function hudNeed(rows = 1): number {
+  const hud = document.querySelector<HTMLElement>('#hud');
+  if (!hud) return 0;
+  const left = hud.querySelector<HTMLElement>('#left');
+  const buttons = [...(hud.querySelector('#controls')?.children ?? [])]
+    .map((b) => (b as HTMLElement).offsetWidth)
+    .filter((w) => w > 0);
+  const gap = 10;
+  const row = buttons.reduce((sum, w) => sum + w + gap, 0);
+  const controls = Math.max(0, ...buttons, Math.ceil(row / rows));
+  const pad = 28 + 12 + 8; // the HUD's side padding, its column gap, the gap to the panel
+  return (left?.offsetWidth ?? 0) + controls + pad;
+}
+
 export interface PanelSize {
   w?: number;
   h?: number;
@@ -107,7 +127,7 @@ export function dockedGrip(panel: HTMLElement, key: string) {
     key,
     className: 'p-grip',
     limits: () => ({
-      w: [300, Math.max(300, Math.min(640, innerWidth * 0.55))],
+      w: [300, Math.max(300, Math.min(640, innerWidth - hudNeed()))],
       h: [160, Math.max(160, bottomEdge() - 0.22 * innerHeight)],
     }),
     apply: ({ w, h }) => {

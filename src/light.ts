@@ -12,21 +12,30 @@ export const LIGHTS = [
 
 const STORE = 'snowflakes.light';
 
-/** The mode from ?light=<key>, else the saved one, else the photograph. */
-export function loadLight(query: URLSearchParams): number {
+/** Any light but `not`: Random gives each new flake one of the others. */
+export const otherLight = (not: number) => (not + 1 + Math.floor(Math.random() * (LIGHTS.length - 1))) % LIGHTS.length;
+
+/**
+ * The mode from ?light=<key>, else the saved one, else the photograph. `random`
+ * (?light=random, or saved) starts on a light picked at random.
+ */
+export function loadLight(query: URLSearchParams): { light: number; random: boolean } {
   const pick = (key: string | null) => LIGHTS.findIndex((l) => l.key === key);
-  const fromQuery = pick(query.get('light'));
-  if (fromQuery >= 0) return fromQuery;
-  try {
-    return Math.max(0, pick(localStorage.getItem(STORE)));
-  } catch {
-    return 0;
+  let key = query.get('light');
+  if (key !== 'random' && pick(key) < 0) {
+    try {
+      key = localStorage.getItem(STORE);
+    } catch {
+      key = null;
+    }
   }
+  if (key === 'random') return { light: Math.floor(Math.random() * LIGHTS.length), random: true };
+  return { light: Math.max(0, pick(key)), random: false };
 }
 
-export function saveLight(i: number) {
+export function saveLight(i: number | 'random') {
   try {
-    localStorage.setItem(STORE, LIGHTS[i].key);
+    localStorage.setItem(STORE, i === 'random' ? 'random' : LIGHTS[i].key);
   } catch {
     // Private mode: the choice lasts for this page only.
   }

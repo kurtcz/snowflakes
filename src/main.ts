@@ -57,7 +57,7 @@ import { initFall } from './fall';
 import { initGlobe } from './globe';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
-import { LIGHTS, loadLight, saveLight } from './light';
+import { LIGHTS, loadLight, otherLight, saveLight } from './light';
 import { closeMenus, dropdown, type MenuItem } from './menu';
 import { balanceRows } from './rows';
 import { about } from './about';
@@ -189,7 +189,7 @@ async function main() {
   const sigmaOverride = query.has('sigma') ? Number(query.get('sigma')) : null;
   const ringOverride = query.has('ringw') ? Number(query.get('ringw')) : null;
   // Lighting mode (src/light.ts): a setting, not part of the flake. Rime comes from The Fall.
-  let light = loadLight(query);
+  let { light, random: randomLight } = loadLight(query);
   let rime = Math.min(1, Math.max(0, Number(query.get('rime')) || 0));
   let flying = false; // The Fall: the live flake is drawn as you, dark field over the sky
   let stepsPerFrame = 64;
@@ -341,6 +341,11 @@ async function main() {
     growMs = 0;
     timedOut = false;
     hold = false;
+    // Light: Random lights each new flake differently (the music's beat has its own changes).
+    if (randomLight && !prototype && !(music && beatLight)) {
+      light = otherLight(light);
+      syncLight();
+    }
     stopRadius = Math.floor(engine.maxRadius * 0.84);
     limits = {
       limitR: stopRadius,
@@ -1103,21 +1108,30 @@ async function main() {
       },
     })),
   ]);
-  // Light: Photo, Dark field, Rheinberg or Frosted (L steps through them). Only the shading changes.
+  // Light: Photo, Dark field, Rheinberg, Frosted, Glacier (L steps through them), or Random for
+  // a different one on each new flake. Only the shading changes.
   const lightBtn = document.querySelector<HTMLButtonElement>('#light')!;
   const syncLight = () => {
-    setLabel(lightBtn, 'Light', `: ${music && beatLight ? 'On the beat' : LIGHTS[light].label}`);
-    lightBtn.title =
-      music && beatLight
-        ? 'On the beat: the light changes on a beat every so often, and is not saved. Pick a light to keep one (L)'
-        : `${LIGHTS[light].title} (L)${music ? '. Pick On the beat to follow the music again' : ''}`;
+    const beat = music && beatLight;
+    setLabel(lightBtn, 'Light', `: ${beat ? 'On the beat' : randomLight ? 'Random' : LIGHTS[light].label}`);
+    lightBtn.title = beat
+      ? 'On the beat: the light changes on a beat every so often, and is not saved. Pick a light to keep one (L)'
+      : `${randomLight ? `Random: a different light for each new flake, now ${LIGHTS[light].label}. ` : ''}${LIGHTS[light].title} (L)${music ? '. Pick On the beat to follow the music again' : ''}`;
     document.body.classList.toggle('bright', LIGHTS[light].key === 'frost' || LIGHTS[light].key === 'glacier');
   };
   syncLight();
   const setLight = (i: number) => {
     light = i;
+    randomLight = false;
     beatLight = false;
     saveLight(light);
+    syncLight();
+  };
+  const setRandomLight = () => {
+    if (!randomLight || (music && beatLight)) light = otherLight(light); // picking it shows it at once
+    randomLight = true;
+    beatLight = false;
+    saveLight('random');
     syncLight();
   };
   const cycleLight = () => {
@@ -1139,7 +1153,19 @@ async function main() {
           },
         ]
       : []),
-    ...LIGHTS.map((l, i) => ({ label: l.label, title: l.title, checked: i === light && !(music && beatLight), select: () => setLight(i) })),
+    ...LIGHTS.map((l, i) => ({
+      label: l.label,
+      title: l.title,
+      checked: i === light && !randomLight && !(music && beatLight),
+      select: () => setLight(i),
+    })),
+    {
+      label: 'Random',
+      hint: randomLight && !(music && beatLight) ? LIGHTS[light].label : undefined,
+      title: 'A different light for each new flake',
+      checked: randomLight && !(music && beatLight),
+      select: setRandomLight,
+    },
   ]);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'l' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) cycleLight();

@@ -332,7 +332,7 @@ button[aria-pressed='true'] {
   white-space: nowrap;
 }
 body.puzzle #rewind,
-body.sky #rewind, body.fall #rewind {
+body.fall #rewind {
   display: none;
 }
 /* The bottom line, under everything else on its own two lines: the flake's
@@ -1209,28 +1209,31 @@ body.sky #detail, body.fall #detail {
   padding: 2px 10px;
 }
 
-/* The journal (src/journal.ts): pinned flakes, docked on the right. */
-/* It is as tall as its flakes need (up to the screen), and as wide as the player dragged it. */
+/* The journal (src/journal.ts): pinned flakes, docked on the right from top to
+   bottom as Today's flake's panel is, and as wide as the player dragged it. */
 #journal {
   position: fixed;
   top: 0;
   right: 0;
+  bottom: 0;
   z-index: 3;
   box-sizing: border-box;
   width: var(--album-w, 356px);
-  max-height: 100vh;
-  max-height: 100dvh;
-  border-bottom-left-radius: 14px;
-  border-bottom: 1px solid rgba(160, 190, 220, 0.15);
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) 12px;
-  background: rgba(6, 11, 20, 0.92);
+  background: #060b14;
   border-left: 1px solid rgba(160, 190, 220, 0.15);
   backdrop-filter: blur(10px);
   color: #cfe0f0;
   overflow: hidden;
+}
+/* The flake moves over to the space left of it, as beside Today's flake's panel. */
+@media (min-width: 761px) {
+  body.journal-open:not(.sky):not(.fall):not(.puzzle) #view {
+    width: calc(100vw - var(--album-w, 356px));
+  }
 }
 /* The list scrolls; the title and the note stay put. */
 #journal .j-list {
@@ -1276,7 +1279,7 @@ body.sky #detail, body.fall #detail {
   position: fixed;
   top: 0;
   bottom: 0;
-  right: calc(var(--panel-w, 356px) - 6px);
+  right: calc(var(--panel-w, 356px) - 12px); /* just inside the panel, as the album's */
   width: 12px;
   cursor: ew-resize;
   touch-action: none;
@@ -1574,7 +1577,6 @@ body.map #detail {
   }
 }
 /* Frosted light: the pane is bright, so the HUD and the top lines sit on a dark scrim. */
-/* The shade runs the full width, under the open album too, though the HUD stops at it. */
 body.bright #hud::before {
   content: '';
   position: absolute;
@@ -1582,8 +1584,10 @@ body.bright #hud::before {
   z-index: -1;
   background: linear-gradient(to top, rgba(2, 4, 10, 0.7), rgba(2, 4, 10, 0.45) 60%, transparent);
 }
-body.bright.journal-open #hud::before {
-  right: calc(-1 * var(--album-w, 356px));
+/* Beside Today's flake's and The Fall's panels the HUD keeps a gap; the shade fills it. */
+body.bright.sky #hud::before,
+body.bright.fall #hud::before {
+  right: -8px;
 }
 body.bright #info {
   opacity: 0.9;
