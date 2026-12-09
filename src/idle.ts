@@ -2,9 +2,33 @@
 // controls do: with a mouse, they slide off the screen after a few still seconds and come back
 // as soon as it moves or a key is pressed. H hides or shows them for good, for
 // a screenshot or a screen recording. Phones and tablets, with no mouse to
-// move, keep the bars up (H still works with a keyboard).
+// move, keep the bars up (H still works with a keyboard). Detail ▸ Controls ▸
+// Always show turns the sliding off on this device (remembered); H still works.
 
 const IDLE_MS = 3000;
+const AUTO_HIDE_KEY = 'snowflakes.autoHide';
+
+// Only mice get the choice: without one the bars stay up anyway.
+export const mouse = matchMedia('(hover: hover) and (pointer: fine)');
+
+let autoHide = (() => {
+  try {
+    return localStorage.getItem(AUTO_HIDE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+})();
+export const autoHides = () => autoHide;
+let onAutoHide = () => {};
+export function setAutoHide(on: boolean) {
+  autoHide = on;
+  try {
+    localStorage.setItem(AUTO_HIDE_KEY, on ? '1' : '0');
+  } catch {
+    // Private mode: the choice lasts for this page only.
+  }
+  onAutoHide();
+}
 
 // While the bars slide, and just after a button or a key is pressed, the
 // flake's GPU work waits (main.ts asks here): the slide, or the button's new
@@ -27,7 +51,6 @@ window.addEventListener('keydown', (e) => !e.repeat && yieldFor(PRESS_MS), true)
 
 export function initIdle(busy: () => boolean) {
   const body = document.body;
-  const mouse = matchMedia('(hover: hover) and (pointer: fine)');
   let held = false; // hidden with H: stays hidden until H again
   let timer = 0;
   let over = false; // the pointer is on a bar, a menu or a panel
@@ -39,7 +62,7 @@ export function initIdle(busy: () => boolean) {
   };
   const schedule = () => {
     clearTimeout(timer);
-    if (!held && mouse.matches) timer = window.setTimeout(tryHide, IDLE_MS);
+    if (!held && autoHide && mouse.matches) timer = window.setTimeout(tryHide, IDLE_MS);
   };
   const tryHide = () => {
     // An open menu or dialog keeps them up (the album's stays in the page, hidden, when closed).
@@ -74,5 +97,6 @@ export function initIdle(busy: () => boolean) {
     wake();
   });
   mouse.addEventListener('change', wake);
+  onAutoHide = wake; // Always show brings them back at once; Hide when idle starts the timer
   schedule();
 }

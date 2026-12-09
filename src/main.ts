@@ -61,7 +61,7 @@ import { LIGHTS, loadLight, otherLight, saveLight } from './light';
 import { closeMenus, dropdown, type MenuItem } from './menu';
 import { balanceRows } from './rows';
 import { about } from './about';
-import { initIdle, yielding } from './idle';
+import { autoHides, initIdle, mouse, setAutoHide, yielding } from './idle';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 import { prepareSoundCapture } from './audiorec';
 import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
@@ -1146,6 +1146,20 @@ async function main() {
         syncDetail();
       },
     })),
+    // The bars slide away after a few still seconds with a mouse (idle.ts); without one they stay.
+    ...(mouse.matches && !prototype
+      ? [
+          { heading: 'Controls' },
+          ...[true, false].map((on) => ({
+            label: on ? 'Hide when idle' : 'Always show',
+            title: on
+              ? 'Slide the bars away after 3 still seconds; they come back when the mouse moves (H hides them for good)'
+              : 'Keep the bars on screen (H still hides them)',
+            checked: autoHides() === on,
+            select: () => setAutoHide(on),
+          })),
+        ]
+      : []),
   ]);
   // Light: Photo, Dark field, Rheinberg, Frosted, Glacier (L steps through them), or Random for
   // a different one on each new flake. Only the shading changes.
