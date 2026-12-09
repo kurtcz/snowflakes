@@ -219,6 +219,8 @@ async function main() {
   // can arrive a frame or two late (Android, emulators) even on an idle GPU, so a
   // few may be in flight; the budget only shrinks when that queue is full.
   let inFlight = 0;
+  let lastDone = 0; // ms: when a frame last finished (or the queue was last given up on)
+  let frameEpoch = 0; // counts give-ups: a frame from before one doesn't count down again
   // While benchmarking, or growing off screen; a puzzle starts that way, and the sky until its forecast is read.
   let paused = prototype;
   // Pause on the player keys: growth stops where it is until resumed or a new flake starts.
@@ -2152,8 +2154,18 @@ async function main() {
       return;
     }
     if (inFlight >= (saver ? 1 : MAX_IN_FLIGHT)) {
-      skipped++;
-      return;
+      // Firefox's WebGPU can leave a frame's "work done" unanswered for good:
+      // after 3 s with nothing finished, stop waiting for those frames, or the
+      // flake and the spectrum stay frozen until a reload.
+      if (now - lastDone > 3000) {
+        console.warn(`Snowflakes: ${inFlight} frame(s) never finished; going on without them`);
+        inFlight = 0;
+        frameEpoch++;
+        lastDone = now;
+      } else {
+        skipped++;
+        return;
+      }
     }
     // Frames actually rendered per second, refreshed twice a second.
     if (now - fpsStart >= 500) {
@@ -2257,7 +2269,9 @@ async function main() {
       }
       lastDraw = now;
       fpsFrames++;
+      if (inFlight === 0) lastDone = now; // the wait for this frame starts now
       inFlight++;
+      const epoch = frameEpoch;
       const drawn = { c: v.centre as [number, number], r: v.viewRadius };
       // A frame that fails still leaves the queue: else a few failures fill it and
       // every frame after is skipped, the flake and the spectrum frozen until a reload.
@@ -2268,7 +2282,11 @@ async function main() {
           syncBackbuffer();
         })
         .catch((err) => console.warn('Snowflakes: a frame failed', err))
-        .finally(() => inFlight--);
+        .finally(() => {
+          if (epoch !== frameEpoch) return; // given up on (see above)
+          inFlight--;
+          lastDone = performance.now();
+        });
     }
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
