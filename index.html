@@ -24,10 +24,20 @@
           <span id="when"></span>
           <button id="branch" title="Regrow from here in the weather you set next (B)" hidden>Branch</button>
         </div>
+        <!-- Moved beside the shape line (#conditions) by main.ts. -->
+        <div id="transport" role="group" aria-label="Snowflakes">
+          <button id="back" class="icon" title="Previous snowflake (←)" aria-label="Previous snowflake">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6v12" /><path d="M18 6.5v11L9.5 12z" /></svg>
+          </button>
+          <button id="hold" class="icon" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pause" d="M8 6v12M16 6v12" /><path class="play" d="M8 5.5v13L18.5 12z" /></svg>
+          </button>
+          <button id="next" class="icon" title="New snowflake (Space)" aria-label="New snowflake">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6.5v11L14.5 12z" /><path d="M17.5 6v12" /></svg>
+          </button>
+        </div>
       </div>
       <div id="controls">
-        <button id="back" title="Previous snowflake (←)">Back</button>
-        <button id="next" title="New snowflake (Space)">New</button>
         <button id="auto">Auto</button>
         <button id="steer" title="Steer the weather while the flake grows (W)" aria-pressed="false">Steer</button>
         <button id="detail">Detail</button>

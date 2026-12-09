@@ -164,7 +164,7 @@ button[aria-pressed='true'] {
       padding: 6px 7px;
     }
   }
-  /* "Light", not "Light: Rheinberg": the menus show the choice, Auto its pressed state. */
+  /* "Light", not "Light: Rheinberg": the menus show the choice. */
   #controls .label-value {
     display: none;
   }
@@ -334,6 +334,65 @@ body.sky #rewind, body.fall #rewind {
 }
 #controls button {
   white-space: nowrap;
+}
+/* The weather diagram with the player keys beside it: previous, pause/resume
+   growth, next. Borderless, like a player's. The keys wrap under a wide Steer pad. */
+#now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 10px;
+}
+#transport {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  pointer-events: auto;
+}
+#transport .icon,
+#transport .icon[aria-pressed='true'] {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  height: 30px;
+  padding: 0 5px;
+  background: none;
+  border-color: transparent;
+  backdrop-filter: none;
+}
+#transport .icon:hover {
+  background: rgba(160, 190, 220, 0.14);
+}
+#transport .icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#transport svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Wide screens: the keys keep the diagram's line but sit at the right edge, above
+   the button bar (positioned against #hud; with no top/bottom they stay on the line). */
+@media (min-width: 561px) {
+  #transport {
+    position: absolute;
+    right: max(14px, env(safe-area-inset-right));
+  }
+}
+#hold .pause {
+  stroke-width: 3.6;
+}
+#hold .play,
+#hold[aria-pressed='true'] .pause {
+  display: none;
+}
+#hold[aria-pressed='true'] .play {
+  display: inline;
 }
 /* Phones on their side: the screen is short, so the weather diagram steps aside
    (it comes back as the pad while steering) and the flake keeps its room. */
@@ -789,6 +848,7 @@ body.sky-empty #hud {
 }
 body.sky #back, body.fall #back,
 body.sky #next, body.fall #next,
+body.sky #hold, body.fall #hold,
 body.sky #auto, body.fall #auto,
 body.sky #steer, body.fall #steer,
 body.sky #detail, body.fall #detail {
@@ -1224,8 +1284,7 @@ body.map.map-open #hud {
 body.map #view {
   cursor: default;
 }
-body.map #back,
-body.map #next,
+body.map #transport,
 body.map #auto,
 body.map #steer,
 body.map #detail {

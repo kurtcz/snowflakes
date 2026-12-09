@@ -59,6 +59,7 @@ import { Journal } from './journal';
 import { FlakeSound } from './sound';
 import { LIGHTS, loadLight, saveLight } from './light';
 import { closeMenus, dropdown } from './menu';
+import { balanceRows } from './rows';
 import { about } from './about';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 import { prepareSoundCapture } from './audiorec';
@@ -207,6 +208,19 @@ async function main() {
   let inFlight = 0;
   // While benchmarking, or growing off screen; a puzzle starts that way, and the sky until its forecast is read.
   let paused = prototype;
+  // Pause on the player keys: growth stops where it is until resumed or a new flake starts.
+  let hold = false;
+  const holdBtn = document.querySelector<HTMLButtonElement>('#hold')!;
+  const syncHold = (growing: boolean) => {
+    const pressed = String(hold);
+    if (holdBtn.getAttribute('aria-pressed') !== pressed || !holdBtn.title) {
+      holdBtn.setAttribute('aria-pressed', pressed);
+      holdBtn.setAttribute('aria-label', hold ? 'Resume growth' : 'Pause growth');
+      holdBtn.title = hold ? 'Resume growth (K)' : 'Pause growth (K)';
+    }
+    if (holdBtn.disabled !== !growing) holdBtn.disabled = !growing;
+  };
+  syncHold(true);
   let parked = false; // faded out with nothing to show (a sky in which no ice grew)
   let onGrown: (() => void) | null = null; // a puzzle guess waiting for its flake
   let skipped = 0;
@@ -278,6 +292,7 @@ async function main() {
     clearRewind();
     growMs = 0;
     timedOut = false;
+    hold = false;
     stopRadius = Math.floor(engine.maxRadius * 0.84);
     limits = {
       limitR: stopRadius,
@@ -376,6 +391,7 @@ async function main() {
     rewindRow.classList.toggle('off', off);
     if (off && until) setUntil(0);
     const growing = !stats.done && until === 0;
+    syncHold(growing);
     timeline.classList.toggle('growing', growing);
     if (growing && document.activeElement === timeline) timeline.blur();
     const r = until ? untilR : stats.radius;
@@ -393,7 +409,9 @@ async function main() {
           : 'drag back to rewind'
         : r >= stopRadius
           ? 'finishing…'
-          : `growing · ${pct}`;
+          : hold
+            ? `paused · ${pct}`
+            : `growing · ${pct}`;
     if (when.textContent !== text) when.textContent = text;
     when.title = until && !steer ? 'Only steered flakes (W) can branch' : '';
   };
@@ -433,6 +451,7 @@ async function main() {
     reach = null;
     growMs = 0;
     timedOut = false;
+    hold = false;
     settle = SETTLE_FRAMES;
     hud.setSteered(codes);
     // The pad starts where the old path went next, for the player to move.
@@ -527,6 +546,7 @@ async function main() {
   // Controls.
   // A setting's button reads "Light: Rheinberg"; on phones only "Light", so the bar
   // takes fewer rows (style.css hides .label-value; the menu shows the choice).
+  balanceRows(document.getElementById('controls')!);
   const setLabel = (b: HTMLButtonElement, key: string, value: string) => {
     const v = document.createElement('span');
     v.className = 'label-value';
@@ -700,6 +720,16 @@ async function main() {
   });
   about(document.querySelector<HTMLButtonElement>('#about')!);
   document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
+  holdBtn.onclick = (e) => {
+    e.stopPropagation();
+    hold = !hold;
+  };
+  // The player keys sit beside the weather diagram, in the room to its right.
+  const nowRow = document.createElement('div');
+  nowRow.id = 'now';
+  const diagram = document.querySelector('#nakaya')!;
+  diagram.before(nowRow);
+  nowRow.append(diagram, document.querySelector('#transport')!);
   canvas.addEventListener('click', () => !prototype && next());
   backBtn.onclick = (e) => {
     e.stopPropagation();
@@ -712,6 +742,7 @@ async function main() {
     else if (e.key === 'Escape') setUntil(0);
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === ' ' || e.key === 'n') next();
+    else if (e.key === 'k' && !holdBtn.disabled) hold = !hold;
     else if (e.key === 'w') setSteering(!steering);
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
     else if (e.key === 'ArrowRight') history.forward();
@@ -1426,7 +1457,7 @@ async function main() {
     skipped = 0;
     if (saver) stepsPerFrame = Math.min(stepsPerFrame, saverSteps(stats.radius));
 
-    const grow = (phase === 'growing' || phase === 'fadeIn') && !stats.done && until === 0;
+    const grow = (phase === 'growing' || phase === 'fadeIn') && !stats.done && until === 0 && !hold;
     if (grow) commitSteering(stats.radius, now);
     if (grow) reach = null; // the lattice moved on: read it again at the next grab
     // A steered flake keeps a snapshot every few buckets, for branching.
