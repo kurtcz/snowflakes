@@ -7,9 +7,15 @@
 // Cells grow one after another on the app's one lattice, not in one batched
 // dispatch: at the map's lattice size a cell takes a fraction of a second, and
 // coarse cells come first so the whole diagram shows early.
+//
+// The whole diagram in its default light comes grown with the build
+// (scripts/pregen.mjs, src/built.ts): the grid snaps to one of MAP_PRESETS so
+// every window shows cells that were grown there. Other tiles grown here are
+// kept in the browser's Cache Storage, so a second visit draws them at once.
 
 import { S_FULL, T_RANGE, waterSaturation, seedFromString, seedToString, randomSeed, type WeatherPoint } from './params';
-import { COLUMN_BAND, S_RANGE, dequantize, quantize, regimeLabel, shapeAt, type Code } from './steer';
+import { builtImage, toWebp } from './built';
+import { COLUMN_BAND, S_RANGE, dequantize, quantize, regimeLabel, shapeAt, steerTable, type Code } from './steer';
 
 export interface MapHost {
   /** Grows a constant-weather flake off screen and returns a square picture of it, `px` wide. */
@@ -36,11 +42,100 @@ const FULL: Range = { tWarm: T_RANGE[1], tCold: T_RANGE[0], sLo: S_RANGE[0], sHi
 // Below these spans neighbouring cells would share a quantised weather point.
 const MIN_T = 1;
 const MIN_S = 0.05;
-const TILE_N = 256; // lattice per cell: small enough for ~0.2 s a flake, big enough to branch
+export const TILE_N = 256; // lattice per cell: small enough for ~0.2 s a flake, big enough to branch
 const CELL_PX = 104; // target cell size (CSS px)
 const MARGIN = { l: 58, r: 18, t: 54, b: 40 };
-const DEFAULT_SEED = 0x2a6f17c3; // light and lens for every cell: a cool blue backlight
+export const DEFAULT_SEED = 0x2a6f17c3; // light and lens for every cell: a cool blue backlight
+/** Pixel width of the tiles grown with the build: sharp enough for a 150 px cell at 2×. */
+export const BUILT_PX = 256;
+/**
+ * The grids (columns × rows) the map may use; the window picks the nearest.
+ * Each is grown with the build for the whole diagram, so add one only with
+ * its cost in mind (columns × rows flakes, about a second each).
+ * Phone portrait and landscape, tablet portrait, small and large laptops, wide screens.
+ */
+export const MAP_PRESETS: readonly (readonly [number, number])[] = [
+  [3, 6],
+  [7, 3],
+  [7, 8],
+  [9, 6],
+  [12, 6],
+  [14, 7],
+  [16, 9],
+];
 const CACHE_MAX = 600;
+
+// Kept tiles: Cache Storage, one entry per light, weather and lattice, named
+// after exactly what grows the cell (its GPU parameters), so a change to the
+// shape ladder regrows it. Bump TILE_VERSION when the look changes some other
+// way (lighting, shaders, cropping). A kept tile is redrawn at any size; it is
+// regrown only when the screen now wants it much sharper than it was kept.
+const TILE_VERSION = 1;
+const TILE_STORE = 'map-tiles';
+const STORE_MAX = 3000; // entries; the oldest go first
+const SHARP_ENOUGH = 0.8; // a kept tile this fraction of the wanted size still serves
+
+function paramsHash(code: Code): string {
+  let h = 0x811c9dc5 ^ TILE_VERSION;
+  for (const v of new Uint32Array(steerTable([code], true).buffer, 0, 8)) h = Math.imul(h ^ v, 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+/** A tile's name: its light, weather, lattice and growth parameters. */
+export const tileName = (seed: number, code: Code) => `${seed.toString(36)}-${code}-${TILE_N}-${paramsHash(code)}`;
+
+/** The weather in the middle of cell (i, j) of a cols × rows grid over `r`. */
+const gridWeather = (r: Range, cols: number, rows: number, i: number, j: number): WeatherPoint => ({
+  t: r.tWarm + ((i + 0.5) / cols) * (r.tCold - r.tWarm),
+  s: r.sHi - ((j + 0.5) / rows) * (r.sHi - r.sLo),
+});
+
+/** The codes of the whole diagram at a preset grid: what the build grows. */
+export const fullViewCodes = (cols: number, rows: number): Code[] =>
+  Array.from({ length: cols * rows }, (_, k) => quantize(gridWeather(FULL, cols, rows, k % cols, Math.floor(k / cols))));
+
+/** The preset grid nearest (by ratio) to the one the window would fit. */
+const nearestPreset = (cols: number, rows: number) => {
+  const d = ([c, r]: readonly [number, number]) => Math.log(c / cols) ** 2 + Math.log(r / rows) ** 2;
+  return MAP_PRESETS.reduce((a, b) => (d(b) < d(a) ? b : a));
+};
+
+/** The persistent tile store; every call is best effort (no Cache Storage, private mode, quota). */
+function tileStore() {
+  const open = 'caches' in globalThis ? caches.open(TILE_STORE).catch(() => null) : Promise.resolve(null);
+  const url = (seed: number, code: Code) =>
+    new URL(`/__map-tiles/v${TILE_VERSION}/${tileName(seed, code)}`, location.origin).href;
+  // Old versions, and trimming to STORE_MAX, once per visit and off the critical path.
+  void open.then(async (c) => {
+    if (!c) return;
+    const keys = await c.keys();
+    const stale = keys.filter((r) => !r.url.includes(`/__map-tiles/v${TILE_VERSION}/`));
+    const fresh = keys.filter((r) => !stale.includes(r));
+    for (const r of [...stale, ...fresh.slice(0, Math.max(0, fresh.length - STORE_MAX))]) void c.delete(r);
+  }).catch(() => {});
+  return {
+    /** A kept tile at least `SHARP_ENOUGH` of `px` wide, or null. */
+    async get(seed: number, code: Code, px: number): Promise<ImageBitmap | null> {
+      try {
+        const res = await (await open)?.match(url(seed, code));
+        if (!res || Number(res.headers.get('x-px')) < px * SHARP_ENOUGH) return null;
+        return await createImageBitmap(await res.blob());
+      } catch {
+        return null;
+      }
+    },
+    async put(seed: number, code: Code, bmp: ImageBitmap) {
+      try {
+        const blob = await toWebp(bmp); // copies the bitmap before waiting: the memory cache may close it later
+        const c = await open;
+        if (!c) return;
+        await c.put(url(seed, code), new Response(blob, { headers: { 'content-type': blob.type, 'x-px': String(bmp.width) } }));
+      } catch {
+        /* a tile that isn't kept is grown again next time */
+      }
+    },
+  };
+}
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = '') => {
   const e = document.createElement(tag);
@@ -122,6 +217,17 @@ export function initMap(host: MapHost, query: URLSearchParams) {
   let seed = seedFromString(query.get('seed') ?? '') ?? DEFAULT_SEED;
   const cache = new Map<string, ImageBitmap>(); // seed:code → picture
   const key = (c: Code) => `${seed}:${c}`;
+  const store = tileStore();
+  const remember = (k: string, bmp: ImageBitmap) => {
+    cache.get(k)?.close();
+    cache.delete(k);
+    cache.set(k, bmp);
+    if (cache.size > CACHE_MAX) {
+      const [oldest, b] = cache.entries().next().value!;
+      b.close();
+      cache.delete(oldest);
+    }
+  };
 
   // Layout: cells, their count and size, from the window.
   let cols = 8;
@@ -139,8 +245,7 @@ export function initMap(host: MapHost, query: URLSearchParams) {
     canvas.style.height = `${H}px`;
     const aw = W - MARGIN.l - MARGIN.r;
     const ah = H - MARGIN.t - MARGIN.b;
-    cols = Math.min(16, Math.max(3, Math.round(aw / CELL_PX)));
-    rows = Math.min(12, Math.max(3, Math.round(ah / CELL_PX)));
+    [cols, rows] = nearestPreset(Math.max(1, aw / CELL_PX), Math.max(1, ah / CELL_PX));
     cell = Math.floor(Math.min(aw / cols, ah / rows));
     gx = MARGIN.l + Math.floor((aw - cell * cols) / 2);
     gy = MARGIN.t + Math.floor((ah - cell * rows) / 2);
@@ -151,10 +256,7 @@ export function initMap(host: MapHost, query: URLSearchParams) {
   const sAt = (y: number) => range.sHi - ((y - gy) / (cell * rows)) * (range.sHi - range.sLo);
   const xOf = (t: number) => gx + ((t - range.tWarm) / (range.tCold - range.tWarm)) * cell * cols;
   const yOf = (s: number) => gy + ((range.sHi - s) / (range.sHi - range.sLo)) * cell * rows;
-  const cellWeather = (i: number, j: number): WeatherPoint => ({
-    t: tAt(gx + (i + 0.5) * cell),
-    s: sAt(gy + (j + 0.5) * cell),
-  });
+  const cellWeather = (i: number, j: number) => gridWeather(range, cols, rows, i, j);
   const cellCode = (i: number, j: number) => quantize(cellWeather(i, j));
 
   let growing: [number, number] | null = null;
@@ -335,6 +437,29 @@ export function initMap(host: MapHost, query: URLSearchParams) {
     t0 = performance.now();
     syncStatus();
     draw();
+    // Kept tiles first, all at once: the map shows whole before anything grows.
+    const px = Math.round(cell * dpr);
+    const missing = cells.filter(([i, j]) => !cache.has(key(cellCode(i, j))));
+    const seedNow = seed;
+    const shipped = seed === DEFAULT_SEED && isFull(range); // grown with the build
+    const fromBuild = async (code: Code) => {
+      const blob = shipped && BUILT_PX >= px * SHARP_ENOUGH ? await builtImage(`map/${tileName(seedNow, code)}.webp`) : null;
+      return blob && createImageBitmap(blob).catch(() => null);
+    };
+    await Promise.all(
+      missing.map(async ([i, j]) => {
+        const code = cellCode(i, j);
+        const bmp = (await fromBuild(code)) ?? (await store.get(seedNow, code, px));
+        if (!bmp) return;
+        if (gen !== generation) return bmp.close();
+        if (cache.has(key(code))) return bmp.close();
+        remember(key(code), bmp);
+        done++;
+      }),
+    );
+    if (gen !== generation) return;
+    syncStatus();
+    draw();
     for (const [i, j] of cells) {
       if (gen !== generation) return;
       if (detailOpen) {
@@ -348,13 +473,9 @@ export function initMap(host: MapHost, query: URLSearchParams) {
       if (cache.has(k)) continue;
       growing = [i, j];
       draw();
-      const bmp = await growTile(code, Math.round(cell * dpr));
-      cache.set(k, bmp);
-      if (cache.size > CACHE_MAX) {
-        const [oldest, b] = cache.entries().next().value!;
-        b.close();
-        cache.delete(oldest);
-      }
+      const bmp = await growTile(code, px);
+      remember(k, bmp);
+      void store.put(seedNow, code, bmp);
       if (gen !== generation) return;
       done++;
       syncStatus();

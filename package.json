@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && node scripts/pregen.mjs && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "pregen": "node scripts/pregen.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",

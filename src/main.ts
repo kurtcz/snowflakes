@@ -1465,7 +1465,20 @@ async function main() {
           if (done) toast(done);
         },
       };
-    initMap(mapHost, query);
+    if (query.has('pregen') && import.meta.env.DEV) {
+      // The build's pictures (scripts/pregen.mjs): map tiles, then the puzzle's regions.
+      const { runPregen } = await import('./pregen');
+      void runPregen({
+        growTile: mapHost.growTile,
+        async growHidden(seed, codes) {
+          // As the puzzle grows them: its lattice and its framing.
+          paused = true;
+          start(seed, false, queryN ?? 384, codes);
+          while (!engine.latestStats.done) await engine.frame(512, { ...view(), fade: 0 });
+          return await engine.exportPNG({ ...view(), fade: 1 }, 1024);
+        },
+      });
+    } else initMap(mapHost, query);
   } else if (globeMode) {
     initGlobe(
       {

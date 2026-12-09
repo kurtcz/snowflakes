@@ -189,8 +189,10 @@ their storms are full of ice.
 Nakaya diagram drawn with real flakes: a grid of cells, warm air on the left,
 humidity up, each cell a steered flake held at that cell's weather all the way
 through, with the water-saturation arc dashed across and the column band (−4 to
-−9 °C) marked, where real crystals are columns and needles. The grid fits the window
-(3 to 16 columns). Cells grow one after another on a 256² lattice, coarse to
+−9 °C) marked, where real crystals are columns and needles. The grid fits the window,
+snapped to one of a few preset grids (3×6 to 16×9, `MAP_PRESETS`); the whole
+diagram at each preset comes pregrown with the build (`scripts/pregen.mjs`,
+`public/pregen/`), and other tiles are kept in Cache Storage once grown. Cells grow one after another on a 256² lattice, coarse to
 fine (every fourth cell first, so the whole diagram shows early), not in one
 batched dispatch: about half a second each with WebGPU, most of it the
 PNG export, and longer for the plates along the bottom, whose faceted growth is
@@ -308,6 +310,7 @@ Platform notes:
 - `src/journal.ts` — the journal of pinned flakes, its panel and the specimen card
 - `src/sound.ts` — the flake plays itself: notes from the weather at each radius, ring chimes
 - `src/map.ts` — the Morphology-map prototype (`?map`): the grid, zoom, its axes and poster
+- `src/built.ts`, `src/pregen.ts`, `scripts/pregen.mjs` — pictures grown at build time (map tiles, puzzle regions) and shipped in `public/pregen/`
 - `src/fall.ts` — The Fall prototype (`?fall`): the sky from a seed, the flight, the landing's path, the gallery
 - `src/globe.ts` — the Snow-globe prototype (`?globe`): the flakes as sprites, the water and its physics, the 3D drawing
 - `src/light.ts` — the lighting modes and their setting

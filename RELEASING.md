@@ -11,6 +11,14 @@ half-built page into an app.
 work-in-progress error blocks it, `-c '{"build":{"beforeBuildCommand":"npx vite build"}}'`
 on a `tauri … build` skips the check for that run.
 
+`npm run build` then runs `scripts/pregen.mjs`, which grows the pictures the
+app ships in `public/pregen/` (the morphology map's whole-diagram tiles and the
+puzzle's region pictures) in headless Chrome. Only missing or changed ones grow:
+a few seconds normally, about 10 minutes when everything regrows (after a change
+to the shape ladder, or a bump of `TILE_VERSION` / `THUMB_VERSION`). Commit
+`public/pregen/` with the change that regrew it. `PREGEN=0` skips the step;
+`CHROME=<path>` picks the browser; `npm run pregen` runs it alone.
+
 Finished builds go to `release/<version>/` (gitignored), e.g. `release/0.1.0/`.
 The version comes from `version` in `src-tauri/tauri.conf.json`; bump it there
 before a store upload.

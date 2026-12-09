@@ -4,6 +4,7 @@
 // The question it answers: is reading a flake from the centre outwards fun on
 // its own, before any similarity score is built?
 
+import { builtImage } from './built';
 import { S_FULL, mulberry32, type WeatherPoint } from './params';
 import { BUCKETS, SHAPES, quantize, steerTable, type Code, type ShapeKey } from './steer';
 
@@ -43,13 +44,14 @@ export function pathCodes(keys: string[]): Code[] {
 // The regions' pictures are grown once, in one fixed light, and kept in the
 // browser's Cache Storage under a key made from exactly what grows them (each
 // region's GPU parameter table), so they are regrown only when a region or the
-// shape ladder changes. Bump THUMB_VERSION when the look changes some other way
+// shape ladder changes. The build ships them too (scripts/pregen.mjs, as
+// pregen/puzzle/<hash>-<key>.webp), so normally none grows here at all. Bump THUMB_VERSION when the look changes some other way
 // (lighting, shaders, picture size).
 const THUMB_VERSION = 1;
-const THUMB_SEED = 0x5eed7;
+export const THUMB_SEED = 0x5eed7;
 const THUMB_CACHE = 'puzzle-regions';
 
-function thumbHash(): string {
+export function thumbHash(): string {
   let h = 0x811c9dc5 ^ THUMB_VERSION;
   const eat = (x: number) => (h = Math.imul(h ^ x, 0x01000193));
   eat(THUMB_SEED);
@@ -67,6 +69,11 @@ async function regionThumbs(host: PuzzleHost, onEach: (key: string, blob: Blob) 
   const cache = 'caches' in globalThis ? await caches.open(THUMB_CACHE).catch(() => null) : null;
   if (cache) for (const req of await cache.keys()) if (!req.url.includes(`/${hash}/`)) void cache.delete(req); // stale regions
   for (const r of REGIONS) {
+    const built = await builtImage(`puzzle/${hash}-${r.key}.webp`);
+    if (built) {
+      onEach(r.key, built);
+      continue;
+    }
     const hit = await cache?.match(url(r.key));
     if (hit) {
       onEach(r.key, await hit.blob());
