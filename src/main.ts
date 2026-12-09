@@ -55,6 +55,7 @@ import { LIGHTS, loadLight, saveLight } from './light';
 import { closeMenus, dropdown } from './menu';
 import { about } from './about';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
+import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -681,7 +682,7 @@ async function main() {
     if (exporting) return;
     saveBtn.disabled = true;
     try {
-      const blob = await engine.exportPNG({ ...view(), fade: 1 });
+      const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }));
       const done = await saveFile(blob, exportName('.png'));
       if (done) toast(done);
     } catch (err) {
@@ -776,7 +777,20 @@ async function main() {
           weatherAt,
         )
         .catch(() => null); // a silent video rather than none
-      const renderer = engine.offscreen(VIDEO_LONG_SIDE, 16);
+      const offscreen = engine.offscreen(VIDEO_LONG_SIDE, 16);
+      // The message (if any) fades in over the first second and stays.
+      const stamp = await messageLayer(offscreen.width, offscreen.height);
+      let frameT = 0;
+      const renderer = stamp
+        ? {
+            ...offscreen,
+            render: async (v: Parameters<typeof offscreen.render>[0]) => {
+              const pixels = await offscreen.render(v);
+              stamp(pixels, Math.min(1, Math.max(0, frameT - 0.3)));
+              return pixels;
+            },
+          }
+        : offscreen;
       try {
         const blob = await encodeVideo({
           renderer,
@@ -786,6 +800,7 @@ async function main() {
           onProgress: (f) => syncSave(`Video ${Math.floor(f * 100)}%`),
           frameView: (i, count) => {
             const t = (i / (count - 1)) * seconds;
+            frameT = t;
             const g = Math.min(1, t / (seconds - hold));
             const fview = { ...base, time: (t0 + t) % 10 };
             if (g >= 1) return { ...fview, rings: allRings };
@@ -797,7 +812,7 @@ async function main() {
         exporting = false;
         await keepVideo(blob, name);
       } finally {
-        renderer.dispose();
+        offscreen.dispose();
       }
     } catch (err) {
       if ((err as DOMException).name === 'AbortError') toast('Video stopped');
@@ -825,6 +840,13 @@ async function main() {
             disabled: !videoSupported(),
             select: () => void saveVideo(d),
           })),
+          { heading: 'Card' },
+          {
+            label: getMessage() ? `“${messageLabel()}”` : 'Add a message…',
+            hint: getMessage() ? 'edit' : undefined,
+            title: 'A greeting written under the flake on saved pictures and videos',
+            select: () => editMessage(saveBtn, syncSave),
+          },
         ],
   );
   window.addEventListener('keydown', (e) => {
@@ -873,7 +895,7 @@ async function main() {
     shareBtn.disabled = true;
     try {
       if (nativeShare) {
-        const blob = await engine.exportPNG({ ...view(), fade: 1 }, 2048);
+        const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
         await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, {
           blob,
           name: `snowflake-${flakeId().replace('/', '-')}.png`,
@@ -881,7 +903,7 @@ async function main() {
       } else if (navigator.share) {
         let data: ShareData = url ? { title, text, url } : { title, text: `${text} · #${flakeId()}` };
         if (navigator.canShare?.({ files: [new File([], 'x.png', { type: 'image/png' })] })) {
-          const blob = await engine.exportPNG({ ...view(), fade: 1 }, 2048);
+          const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
           const file = new File([blob], `snowflake-${flakeId().replace('/', '-')}.png`, { type: 'image/png' });
           if (navigator.canShare({ ...data, files: [file] })) data = { ...data, files: [file] };
         }

@@ -1528,3 +1528,56 @@ body.globe #hud {
   color: #b8c8d8;
   font-size: 0.9em;
 }
+.menu.message-card {
+  padding: 12px 14px;
+  width: min(320px, calc(100vw - 16px));
+  gap: 8px;
+}
+.menu.message-card p {
+  margin: 0;
+  color: #b8c8d8;
+  font-size: 0.9em;
+}
+.message-card textarea {
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  resize: none;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(160, 190, 220, 0.3);
+  background: rgba(0, 0, 0, 0.25);
+}
+.message-card textarea:focus {
+  outline: none;
+  border-color: rgba(160, 190, 220, 0.6);
+}
+.message-preview {
+  font: 30px/1.1 'Great Vibes', cursive;
+  color: #f7fbff;
+  text-align: center;
+  white-space: pre-line;
+  text-shadow: 0 0 8px rgba(0, 8, 20, 0.8);
+  min-height: 1.1em;
+  overflow-wrap: anywhere;
+}
+.message-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.menu .message-presets button,
+.menu .message-actions button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(160, 190, 220, 0.25);
+  font-size: 0.9em;
+}
+.message-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.menu .message-actions button.primary {
+  background: rgba(160, 190, 220, 0.2);
+}
