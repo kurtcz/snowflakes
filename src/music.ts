@@ -30,6 +30,7 @@ export interface MusicFrame {
 
 const MIN_HZ = 30; // below: rumble, handling noise, DC
 const MAX_HZ = 14000; // above: hiss
+const ZERO_S = 3; // seconds of exact zeros before the microphone counts as dead
 const GATE_DB = 12; // above the noise floor before the sound counts (9 let breathing count)
 const STEADY_DB = 0.9; // a level that wavers less than this (mean, dB) is steady noise, not music
 const RANGE_DB = 30; // below the recent peak, where a level reads 0
@@ -62,6 +63,8 @@ export class MusicInput {
   private waver = 3; // dB: how far the level strays from that average, averaged too
   private lastSum = NaN; // the previous frame's spectrum, summed: the same again means no new audio
   private stuckS = 0; // seconds the spectrum hasn't changed
+  private zeroSince: number | null = null; // ms: since when the microphone has sent nothing but exact zeros
+  private wave: Float32Array<ArrayBuffer> | null = null;
   private lastRevive = 0; // ms: when the microphone was last reconnected
   private peak = -40; // dB: the recent loudest band, so levels read the same for quiet and loud music
   private bassAvg = 0;
@@ -77,6 +80,20 @@ export class MusicInput {
 
   get active() {
     return this.kind !== null;
+  }
+
+  /** The browser holds the sound until the page is clicked (after a reload, say). */
+  get blocked() {
+    return !!this.kind && this.ctx?.state === 'suspended';
+  }
+
+  /**
+   * The microphone sends exact zeros: no real microphone does, even in a silent
+   * room, so the browser's audio input has died (Firefox, after sleep or a device
+   * change), and only restarting the browser brings it back.
+   */
+  get dead() {
+    return this.kind === 'mic' && this.zeroSince !== null && this.lastT - this.zeroSince > ZERO_S * 1000;
   }
 
   /** A file that is paused (or ended) feeds nothing, like silence. */
@@ -143,6 +160,7 @@ export class MusicInput {
     this.source = ctx.createMediaStreamSource(stream);
     this.source.connect(this.analyser!); // not to the speakers: no feedback
     this.stuckS = 0;
+    this.zeroSince = null;
     const track = stream.getAudioTracks()[0];
     if (track) track.onended = () => void this.revive();
   }
@@ -246,6 +264,7 @@ export class MusicInput {
       kind: this.kind,
       context: this.ctx?.state ?? null,
       track: t ? { label: t.label, readyState: t.readyState, muted: t.muted, enabled: t.enabled } : null,
+      dead: this.dead,
       levelDb: r(this.lastAll),
       waverDb: r(this.waver),
       floorDb: r(this.floor),
@@ -265,6 +284,13 @@ export class MusicInput {
     const dt = Math.min(0.1, Math.max(0, (now - this.lastT) / 1000));
     this.lastT = now;
     a.getFloatFrequencyData(spec);
+    if (this.kind === 'mic') {
+      const w = (this.wave ??= new Float32Array(a.fftSize));
+      a.getFloatTimeDomainData(w);
+      let any = false;
+      for (let i = 0; i < w.length; i++) if (w[i] !== 0) { any = true; break; }
+      this.zeroSince = any ? null : (this.zeroSince ?? now);
+    }
     // A live microphone never gives the same spectrum twice; the same one again
     // means no audio is arriving. Don't show (or grow from) the frozen frame, and
     // after a second and a half reconnect.

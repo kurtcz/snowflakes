@@ -28,6 +28,7 @@ import {
 } from './backend';
 
 const MAX_STEPS_PER_FRAME = 1024;
+const STATS_TIMEOUT_MS = 2000;
 const STATS_BYTES = 64; // ST_COUNT u32s, see common.wgsl
 const RECIPE_BYTES = 176 + STEER_MAX * 32; // the Recipe struct of common.wgsl
 const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
@@ -88,6 +89,8 @@ export class WebGPUBackend implements Backend {
   private statsRead: GPUBuffer;
   private statsPending = false;
   private statsStep = 0; // this.step when the pending stats copy was encoded
+  private statsReads = 0; // bumps on each read, so a read given up on is ignored
+  private lastStatsAt = performance.now();
   private lastStats: Stats = EMPTY_STATS;
   private diffusePipe: GPUComputePipeline;
   private attachPipe: GPUComputePipeline;
@@ -649,15 +652,43 @@ export class WebGPUBackend implements Backend {
     this.statsPending = true;
     const gen = this.generation;
     const step = this.statsStep;
-    this.statsRead.mapAsync(GPUMapMode.READ).then(() => {
-      const u = new Uint32Array(this.statsRead.getMappedRange().slice(0));
-      this.statsRead.unmap();
-      if (gen === this.generation) {
-        const done = u[2] !== 0;
-        const grown = done ? u[4] : step - u[10]; // u[10] = ST_HELD
-        this.lastStats = { radius: u[0], done, doneStep: u[4], grown, rings: [...u.slice(5, 9)] };
-      }
+    const buf = this.statsRead;
+    const read = ++this.statsReads;
+    // Firefox's WebGPU can leave a map unanswered (or fail it): without the stats
+    // the flake's size never moves on and music steering waits for good. After a
+    // while, give that buffer up and read through a fresh one.
+    const giveUp = (why: string) => {
+      if (read !== this.statsReads || !this.statsPending) return;
+      console.warn(`Snowflakes: growth stats read ${why}; reading through a new buffer`);
+      this.statsReads++;
+      buf.destroy();
+      this.statsRead = this.device.createBuffer({ size: STATS_BYTES, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
       this.statsPending = false;
-    });
+    };
+    const timer = setTimeout(() => giveUp('never answered'), STATS_TIMEOUT_MS);
+    buf.mapAsync(GPUMapMode.READ).then(
+      () => {
+        clearTimeout(timer);
+        if (read !== this.statsReads) return; // given up on: the buffer is gone
+        const u = new Uint32Array(buf.getMappedRange().slice(0));
+        buf.unmap();
+        if (gen === this.generation) {
+          const done = u[2] !== 0;
+          const grown = done ? u[4] : step - u[10]; // u[10] = ST_HELD
+          this.lastStats = { radius: u[0], done, doneStep: u[4], grown, rings: [...u.slice(5, 9)] };
+        }
+        this.lastStatsAt = performance.now();
+        this.statsPending = false;
+      },
+      (err) => {
+        clearTimeout(timer);
+        giveUp(`failed (${err?.message ?? err})`);
+      },
+    );
+  }
+
+  /** For the console's snowflakes.state(): how the stats readback is doing. */
+  get statsHealth() {
+    return { pending: this.statsPending, reads: this.statsReads, ageMs: Math.round(performance.now() - this.lastStatsAt) };
   }
 }

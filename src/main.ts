@@ -511,6 +511,10 @@ async function main() {
             ? `paused · ${pct}`
             : music && steer?.live && !musicIn.active
               ? `choose a sound (Source) · ${pct}`
+              : music && steer?.live && musicIn.dead
+              ? `the microphone sends nothing · restart the browser · ${pct}`
+              : music && steer?.live && musicIn.blocked
+              ? `click to listen · ${pct}`
               : music && steer?.live && !mf.sounding
               ? `waiting for sound · ${pct}`
               : music && steer?.live
@@ -1878,6 +1882,28 @@ async function main() {
   // Debug hook: fast-forward growth independent of the display refresh.
   (window as unknown as { snow: unknown }).snow = {
     engine,
+    /** snow.state() in the console: why the flake might not be moving. */
+    state() {
+      const now = performance.now();
+      const st = engine.latestStats;
+      return {
+        backend: engine.name,
+        phase,
+        paused,
+        hold,
+        exporting,
+        yielding: yielding(now),
+        inFlight,
+        sinceFrameDoneMs: Math.round(now - lastDone),
+        sinceDrawMs: Math.round(now - lastDraw),
+        stepsPerFrame,
+        fps: Math.round(fps * 10) / 10,
+        stats: { radius: st.radius, grown: st.grown, done: st.done },
+        statsRead: (engine as { statsHealth?: unknown }).statsHealth,
+        until,
+        music: music ? { sounding: mf.sounding, energy: Math.round(mf.energy * 100) / 100, pulseStep, codes: steer?.codes.length, live: steer?.live } : null,
+      };
+    },
     /** Move the Steer handle (as dragging on the pad would). */
     steerTo(t: number, s: number) {
       hud.onSteer?.({ t, s });
