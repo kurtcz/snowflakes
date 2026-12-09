@@ -68,6 +68,8 @@ export class FlakeSound {
   // a click elsewhere on the page doesn't start it.
   private waiting = false;
   private readonly gestureWakes: boolean;
+  /** Silences the notes without changing the setting (Music: the song plays instead). */
+  quiet = false;
   /** Called when the setting or the audio's state changes (to sync a button). */
   onChange: ((on: boolean, blocked: boolean) => void) | null = null;
 
@@ -263,7 +265,7 @@ export class FlakeSound {
   }
 
   private live(): AudioContext | null {
-    return this.on && this.ctx && this.ctx.state === 'running' ? this.ctx : null;
+    return this.on && !this.quiet && this.ctx && this.ctx.state === 'running' ? this.ctx : null;
   }
 
   /** One voice: a few partials with exponential decays, dry and into the room. */

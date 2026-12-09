@@ -62,7 +62,8 @@ html, body {
   touch-action: none;
   cursor: crosshair;
 }
-#nakaya.steer .handle {
+#nakaya.steer .handle,
+body.music #nakaya .handle {
   display: inline;
   fill: rgba(234, 244, 255, 0.12);
   stroke: #eaf4ff;
@@ -412,6 +413,16 @@ body.sky #rewind, body.fall #rewind {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 6px 10px;
+}
+/* Music: the spectrum beside the weather diagram, as in a player's window. */
+#spectrum {
+  display: block;
+  width: 132px;
+  height: 40px;
+  opacity: 0.85;
+}
+#spectrum[hidden] {
+  display: none;
 }
 #transport {
   display: flex;
@@ -1824,4 +1835,12 @@ body.globe #hud {
 }
 .menu .message-actions button.primary {
   background: rgba(160, 190, 220, 0.2);
+}
+
+/* The Music tab: Auto, Steer, the flake's own sound and Previous don't apply there. */
+body.music #auto,
+body.music #steer,
+body.music #transport #sound,
+body.music #transport #back {
+  display: none;
 }

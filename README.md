@@ -101,6 +101,25 @@ every few path points (up to 16, 128 MB at most) and the rest regrown from the
 nearest one. A random flake can be rewound but not branched, since its noise
 isn't recorded.
 
+**Music** (its own tab, `?music`): a song grows the flake, like an old
+media-player visualizer. U / **Source** picks **Microphone** or **Play a
+file…** (a local audio file; streaming apps can't be tapped), and **Stop**
+ends the listening, leaving the flake as far as it got. The sound is the only
+food: the flake grows while it hears sound and stops in silence (an adaptive
+noise floor decides which), and louder passages grow it faster. Each bucket of
+the weather path is paid for in heard sound and takes the loudness-weighted
+weather heard meanwhile: bright, trebly sound is cold, bassy sound warmer, and
+loudness raises the humidity, so choruses branch and quiet passages stay
+plates. The path goes into the link, which opens in the Snowflakes tab and
+regrows the flake without the audio. While it plays, a spectrum of bars sits
+beside the player keys, the camera turns, breathes in and out and drifts, and
+kicks on the beat. **Light** defaults to **On the beat**, which changes the
+light on a beat every so often without saving it; picking a light keeps that
+one. Pictures save the plain view. A grown flake is followed by a new one once
+a few more seconds of sound have been heard; N starts one at once, and Space
+pauses the song. Auto, Steer, Previous and the flake's own sound are not in
+this tab: the song is what you hear, and it picks the flakes.
+
 P / **Pin**: keeps the grown flake in your **journal** (J / **Journal**), and
 asks you to name it. An entry is the flake's link (seed, lattice and path), its
 name, the date, where it came from (random, steered, or the sky over a place
@@ -312,6 +331,7 @@ Platform notes:
 - `src/map.ts` — the Morphology-map prototype (`?map`): the grid, zoom, its axes and poster
 - `src/built.ts`, `src/pregen.ts`, `scripts/pregen.mjs` — pictures grown at build time (map tiles, puzzle regions) and shipped in `public/pregen/`
 - `src/fall.ts` — The Fall prototype (`?fall`): the sky from a seed, the flight, the landing's path, the gallery
+- `src/music.ts` — the Music tab's ears (`?music`): the mic or a file into an analyser, the silence gate, levels, beats and the weather they make
 - `src/globe.ts` — the Snow-globe prototype (`?globe`): the flakes as sprites, the water and its physics, the 3D drawing
 - `src/light.ts` — the lighting modes and their setting
 - `src/nav.ts` — the switcher between the demo and the prototypes
@@ -325,7 +345,7 @@ Platform notes:
 
 Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
 and branch, without the time-lapse export), and so are the first half of C (the
-journal and specimen cards), the second half of 3 (the flake plays itself) and
+journal and specimen cards), both halves of 3 (Music, and the flake plays itself) and
 8 (Light). Ideas A, 4, 7, 9 and B
 have prototypes (`?puzzle`, parked, `?sky`, `?globe`, `?map` and `?fall`); the rest are not built. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
@@ -346,7 +366,7 @@ through, so hand that weather to the player instead of a random walk.
    one arm grows differently from the others while you watch. Real flakes stay
    six-fold because the air is uniform at their scale, so this is a toy mode
    that breaks the realism on purpose. Slow and tactile.
-3. **Sound into flakes.** *(Second half built as Sound.)* Audio drives the weather path (bass → temperature,
+3. **Sound into flakes.** *(Built: the first half as Music, the second as Sound.)* Audio drives the weather path (bass → temperature,
    loudness → supersaturation): "what does this song look like as a
    snowflake?" Or the reverse: the flake plays itself as it grows. Cells
    freezing on the growth front trigger soft music-box or glass-harp notes
@@ -438,7 +458,7 @@ its two halves differ a lot in cost.
 | 4 | **Journal and specimen cards** (C, first half) *(built)* | S | The sharing loop: name it, pin it, send a card that regrows the flake. Mostly UI on top of seeds and paths that already exist. |
 | 5 | **Reverse the weather** (A) | M | The only idea with a daily reason to come back, and it teaches the Nakaya diagram, but the prototype felt like guessing: a humid centre decides how the rim looks, so a path can't be read slot by slot (see A). Needs a fix for that before a similarity score is worth building. |
 | 6 | **The flake plays itself** (3, second half) *(built)* | S | Web Audio and the radius the GPU already reports are enough for notes pitched by radius and ring chimes. Turns watching into listening. |
-| 7 | **Songs as flakes** (3, first half) | S–M after steering | "What does this song look like as a snowflake?" is the most shareable question on the list. Analyse a song the user picks (or listen through the mic) into a weather path over the song's length: bass → temperature, loudness → supersaturation, so choruses grow branches and quiet passages grow plates. The path is plain data, so the link regrows the flake without the audio. Streaming apps can't be tapped, so it takes local files or the mic. |
+| 7 | **Songs as flakes** (3, first half) *(built)* | S–M after steering | "What does this song look like as a snowflake?" is the most shareable question on the list. Analyse a song the user picks (or listen through the mic) into a weather path over the song's length: bass → temperature, loudness → supersaturation, so choruses grow branches and quiet passages grow plates. The path is plain data, so the link regrows the flake without the audio. Streaming apps can't be tapped, so it takes local files or the mic. |
 | 8 | **Morphology map** (9) | M | Makes the diagram tangible, and is beautiful as a poster. Prototyped (`?map`) with cells grown one at a time, which is fast enough for a 16×12 grid; many small lattices in one dispatch would still give 7 and 10. |
 | 9 | **Names as seeds** (5) | S | An afternoon's work, giftable. SVG/STL export for ornaments is extra and could come later. |
 | 10 | **Near twins** (10) | S after the map | A striking one-off demonstration, but little to come back for. |

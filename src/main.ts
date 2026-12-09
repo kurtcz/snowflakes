@@ -64,6 +64,7 @@ import { about } from './about';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 import { prepareSoundCapture } from './audiorec';
 import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
+import { MusicInput, musicWeather, type MusicFrame } from './music';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -77,6 +78,11 @@ const SETTLE_FRAMES = MAX_IN_FLIGHT + 3;
 const SAVER_FRAME_MS = 1000 / 33;
 const SAVER_GPU_MS = 8; // draws after a change, for late stats to arrive
 const STEER_PACE_MS = 220; // fastest a steered flake's path advances, per bucket
+// Music: sound (energy × seconds, energy 0–1 above the gate) spent per bucket of
+// the path; at a typical loudness a flake takes most of a minute.
+const MUSIC_BUCKET_FUEL = 0.45;
+const MUSIC_HOLD_MS = 5000; // of sound, on a finished music flake, before the next one
+const MUSIC_LIGHT_MS = [12_000, 32_000] as const; // the light changes on a beat after the first, at the second regardless
 // Part of a flake's definition: changing these changes every seed's shape.
 const MAX_STEPS = 120_000;
 const STALL_STEPS = 12_000;
@@ -113,7 +119,12 @@ async function main() {
   // ?globe (or ?globe=<hex>): the snow globe, a glass globe full of grown flakes (src/globe.ts).
   const globeMode = !puzzleMode && !skyMode && !mapMode && !fallMode && query.has('globe');
   const prototype = puzzleMode || skyMode || mapMode || fallMode || globeMode; // the forecast, the puzzle, the map, the flight or the globe picks the flakes, not the player
-  initNav(puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : globeMode ? 'globe' : 'demo');
+  // ?music: the visualizer, a flake grown from a song heard through the mic or played from a file.
+  const musicMode = !prototype && query.has('music');
+  initNav(
+    puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : globeMode ? 'globe' : musicMode ? 'music' : 'demo',
+  );
+  if (musicMode) document.body.classList.add('music');
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
   // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>",
@@ -132,7 +143,7 @@ async function main() {
     const size = path && Number.isInteger(k) && k >= 1 && k < BUCKETS ? k : undefined;
     return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N, path, size };
   };
-  const linked = prototype ? null : parseHash();
+  const linked = prototype || musicMode ? null : parseHash(); // the music tab always grows a new flake
 
   // Lattice for new flakes: ?n= overrides the Detail setting; "auto" is measured.
   const queryN = query.has('n') ? clampN(Number(query.get('n')) || REFERENCE_N) : null;
@@ -174,7 +185,7 @@ async function main() {
   let phaseStart = performance.now();
   // Auto cycles flakes when nobody picked one: a plain visit. A link means someone
   // chose this flake, so it stays (?auto=1 cycles anyway, ?auto=0 never does).
-  let auto = !prototype && (query.get('auto') === '1' || (query.get('auto') !== '0' && !linked));
+  let auto = !prototype && !musicMode && (query.get('auto') === '1' || (query.get('auto') !== '0' && !linked));
   const sigmaOverride = query.has('sigma') ? Number(query.get('sigma')) : null;
   const ringOverride = query.has('ringw') ? Number(query.get('ringw')) : null;
   // Lighting mode (src/light.ts): a setting, not part of the flake. Rime comes from The Fall.
@@ -210,9 +221,10 @@ async function main() {
   let paused = prototype;
   // Pause on the player keys: growth stops where it is until resumed or a new flake starts.
   let hold = false;
+  let songPaused = () => false; // set once the music is wired up
   const holdBtn = document.querySelector<HTMLButtonElement>('#hold')!;
   const syncHold = (growing: boolean) => {
-    const pressed = String(hold);
+    const pressed = String(hold || songPaused());
     if (holdBtn.getAttribute('aria-pressed') !== pressed || !holdBtn.title) {
       holdBtn.setAttribute('aria-pressed', pressed);
       holdBtn.setAttribute('aria-label', hold ? 'Resume growth' : 'Pause growth');
@@ -249,10 +261,29 @@ async function main() {
   });
   const steerRingRadii = (codes: Code[]) => steerRings(codes).map((f) => f * stopRadius);
 
+  // Music (src/music.ts): new flakes grow as steered flakes whose weather is the
+  // sound from the microphone or a file. Only sound feeds them: each bucket of the
+  // path costs MUSIC_BUCKET_FUEL of it, and the GPU steps scale with the loudness,
+  // so in silence the flake stops where it is. The path is an ordinary steered
+  // path, so the link regrows the flake without the music.
+  const musicIn = new MusicInput();
+  const music = musicMode;
+  let mf: MusicFrame = musicIn.read(0);
+  let fuel = 0;
+  let acc = { t: 0, s: 0, w: 0 }; // the weather heard since the last bucket, weighted by loudness
+  let heardMs = 0; // sound heard since the flake finished
+  // The visualizer's camera and light, on screen only (saved pictures stay as grown).
+  const cam = { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0] as [number, number], hue: 0, kick: 0 };
+  let lightChanged = 0;
+  let beatLight = true; // the music tab's light follows the beat until one is picked
+  const heardWeather = (): WeatherPoint =>
+    acc.w > 0 ? { t: acc.t / acc.w, s: acc.s / acc.w } : musicWeather(mf);
+
   // The flake plays itself (src/sound.ts): the weather at a radius fraction picks each note.
   // On by default in The Fall (the wind is half the feel) and in the apps; the web page
   // stays quiet until asked, as browsers would hold the sound until a click anyway.
   const sound = new FlakeSound({ defaultOn: fallMode || native });
+  sound.quiet = musicMode; // the flake's own notes would clash with the song (and feed back into a mic)
   const weatherAt = (f: number): WeatherPoint => {
     if (steer) return dequantize(padPath(steer.codes)[Math.min(BUCKETS - 1, Math.floor(f * BUCKETS))]);
     const i = recipe.stages.findIndex((st) => f < st.until);
@@ -302,7 +333,16 @@ async function main() {
       sigma: sigmaOverride ?? undefined,
     };
     // A link's path regrows as it was; in Steer mode a new path starts at the handle.
-    steer = path ? { codes: path, live: false, size } : steering ? { codes: [quantize(handle)], live: true } : null;
+    steer = path
+      ? { codes: path, live: false, size }
+      : music
+        ? { codes: [quantize(heardWeather())], live: true }
+        : steering
+          ? { codes: [quantize(handle)], live: true }
+          : null;
+    fuel = 0;
+    acc = { t: 0, s: 0, w: 0 };
+    heardMs = 0;
     if (steer) {
       recipe = steeredRecipe(seed, steer.codes);
       engine.reset(recipe.stages[0].params.rho);
@@ -317,7 +357,7 @@ async function main() {
     sound.reset(seed);
     if (puzzleMode || mapMode || globeMode) return; // the hash would give the answer away; the map and the globe keep their view there
     const url = `${location.pathname}${location.search}#${flakeId()}`;
-    if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
+    if (push && !musicMode) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
     syncBack();
   };
@@ -369,7 +409,7 @@ async function main() {
     until = step;
     untilR = step > 0 ? r : 0;
     timeline.classList.toggle('rewound', until > 0);
-    branchBtn.hidden = !(until > 0 && steer);
+    branchBtn.hidden = !(until > 0 && steer && !music);
   }
   // The bar's position → radius → the first step that reached it. Past what has
   // grown, or before the lattice is read, it is live (a read is then on its way).
@@ -409,9 +449,15 @@ async function main() {
           : 'drag back to rewind'
         : r >= stopRadius
           ? 'finishing…'
-          : hold
+          : hold || songPaused()
             ? `paused · ${pct}`
-            : `growing · ${pct}`;
+            : music && steer?.live && !musicIn.active
+              ? `choose a sound (Source) · ${pct}`
+              : music && steer?.live && !mf.sounding
+              ? `waiting for sound · ${pct}`
+              : music && steer?.live
+                ? `listening · ${pct}`
+                : `growing · ${pct}`;
     if (when.textContent !== text) when.textContent = text;
     when.title = until && !steer ? 'Only steered flakes (W) can branch' : '';
   };
@@ -427,7 +473,7 @@ async function main() {
   // keeps the buckets the crystal had already read there; the GPU then holds at
   // the first one dropped, exactly as a regrowth of the new link would.
   const branch = () => {
-    if (!steer || until === 0 || phase === 'fadeOut') return;
+    if (!steer || until === 0 || phase === 'fadeOut' || music) return;
     const old = steer.codes;
     const k = Math.max(1, Math.min(old.length, bucketAhead(untilR / stopRadius)));
     const codes = old.slice(0, k);
@@ -477,6 +523,7 @@ async function main() {
   let lastCommit = 0;
   const commitSteering = (radius: number, now: number) => {
     if (!steer?.live || fallMode) return; // The Fall commits its own buckets
+    if (music) return commitMusic(radius);
     const want = Math.min(BUCKETS, bucketAhead(radius / stopRadius) + 1 + LOOKAHEAD);
     // One bucket per STEER_PACE_MS; a slow frame commits every bucket due since
     // the last one, so a low frame rate does not hold growth back.
@@ -484,6 +531,24 @@ async function main() {
     if (due <= 0) return;
     lastCommit = Math.max(lastCommit + due * STEER_PACE_MS, now - STEER_PACE_MS);
     for (let i = 0; i < due; i++) steer.codes.push(quantize(handle));
+    if (steer.codes.length === BUCKETS) steer.live = false;
+    engine.setSteer(steerState(steer.codes), steerRingRadii(steer.codes));
+    hud.setSteered(steer.codes);
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+  };
+
+  // Music: each bucket the sound has paid for, in the weather heard since the last.
+  const commitMusic = (radius: number) => {
+    if (!steer?.live) return;
+    const want = Math.min(BUCKETS, bucketAhead(radius / stopRadius) + 1 + LOOKAHEAD);
+    let pushed = false;
+    while (steer.codes.length < want && fuel >= MUSIC_BUCKET_FUEL) {
+      fuel -= MUSIC_BUCKET_FUEL;
+      steer.codes.push(quantize(heardWeather()));
+      acc = { t: 0, s: 0, w: 0 };
+      pushed = true;
+    }
+    if (!pushed) return;
     if (steer.codes.length === BUCKETS) steer.live = false;
     engine.setSteer(steerState(steer.codes), steerRingRadii(steer.codes));
     hud.setSteered(steer.codes);
@@ -540,7 +605,16 @@ async function main() {
   });
   const screenView = (): ViewParams => {
     const v = view();
-    return { ...v, viewRadius: v.viewRadius * fit.scale, centre: fit.centre };
+    const s = { ...v, viewRadius: v.viewRadius * fit.scale, centre: fit.centre };
+    if (!music) return s;
+    return {
+      ...s,
+      viewRadius: s.viewRadius * cam.zoom,
+      centre: [fit.centre[0] + cam.pan[0], fit.centre[1] + cam.pan[1]],
+      rotation: v.rotation + cam.rot,
+      hue: v.hue + cam.hue,
+      relief: v.relief * (1 + 0.7 * cam.kick),
+    };
   };
 
   // Controls.
@@ -586,6 +660,7 @@ async function main() {
   // switches Auto off, and back on when it ends if it was on before.
   let autoBeforeSteer = false;
   const setSteering = (on: boolean) => {
+    if (on && music) return;
     if (on !== steering && !prototype) {
       if (on) {
         autoBeforeSteer = auto;
@@ -609,6 +684,100 @@ async function main() {
     e.stopPropagation();
     setSteering(!steering);
   };
+  // Music tab: the Source menu picks the microphone or a file (U opens it). A
+  // finished flake moves on after MUSIC_HOLD_MS of sound; stopping the sound
+  // leaves the live flake where it got to (a sized path, like a landing).
+  const musicBtn = document.querySelector<HTMLButtonElement>('#music')!;
+  musicBtn.hidden = !musicMode;
+  const spectrum = document.createElement('canvas');
+  spectrum.id = 'spectrum';
+  spectrum.hidden = !musicMode;
+  spectrum.setAttribute('aria-hidden', 'true');
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'audio/*';
+  fileInput.hidden = true;
+  document.body.append(fileInput);
+  const syncMusic = () => {
+    const t = musicIn.title.length > 18 ? `${musicIn.title.slice(0, 17)}…` : musicIn.title;
+    const state = !musicIn.active ? 'none' : musicIn.kind === 'file' && !musicIn.playing ? `${t} (paused)` : t;
+    setLabel(musicBtn, 'Source', `: ${state}`);
+    musicBtn.setAttribute('aria-pressed', String(musicIn.active));
+    musicBtn.title = musicIn.active
+      ? 'Growing from the sound: silence stops the flake (U)'
+      : 'Grow the flake from music, through the microphone or from a file (U)';
+  };
+  // The flake listening so far stops where the sound left it.
+  const endListening = () => {
+    if (!steer?.live) return;
+    steer.live = false;
+    if (steer.codes.length < BUCKETS) steer.size = steer.codes.length;
+    engine.setSteer(steerState(steer.codes, steer.size), steerRingRadii(steer.codes));
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+    hud.setHandle(null);
+  };
+  const stopMusic = () => {
+    musicIn.stop();
+    endListening();
+    syncMusic();
+  };
+  musicIn.onChange = syncMusic;
+  songPaused = () => music && musicIn.kind === 'file' && !musicIn.playing;
+  const listen = async (how: () => Promise<void>) => {
+    if (!musicMode) return;
+    try {
+      endListening();
+      await how();
+      // A new sound grows a new flake.
+      Object.assign(cam, { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0], hue: 0, kick: 0 });
+      lightChanged = performance.now();
+      setUntil(0);
+      pending = null;
+      next();
+    } catch (err) {
+      const name = (err as DOMException).name;
+      toast(
+        name === 'NotAllowedError'
+          ? 'The microphone was not allowed'
+          : name === 'NotFoundError'
+            ? 'No microphone found'
+            : `Can't play that: ${(err as Error).message ?? err}`,
+        3500,
+      );
+    }
+    syncMusic();
+  };
+  fileInput.onchange = () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (file) void listen(() => musicIn.useFile(file));
+  };
+  const micOk = !!navigator.mediaDevices?.getUserMedia;
+  const openMusic = dropdown(musicBtn, () => [
+    {
+      label: 'Microphone',
+      title: micOk ? 'Listen to the room: play music near the device' : 'This browser gives no microphone here',
+      checked: musicIn.kind === 'mic',
+      disabled: !micOk,
+      select: () => void listen(() => musicIn.useMic()),
+    },
+    {
+      label: 'Play a file…',
+      hint: musicIn.kind === 'file' ? musicIn.title : undefined,
+      title: 'Play a song from this device and grow it',
+      checked: musicIn.kind === 'file',
+      select: () => fileInput.click(),
+    },
+    ...(musicIn.kind === 'file'
+      ? [{ label: musicIn.playing ? 'Pause the song' : 'Play the song', title: 'Space', select: () => musicIn.toggle() }]
+      : []),
+    ...(musicIn.active ? [{ label: 'Stop', title: 'Stop listening: the flake keeps what it grew', select: stopMusic }] : []),
+  ]);
+  syncMusic();
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'u' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey && musicMode) openMusic();
+  });
+
   hud.onSteer = (w) => {
     handle = w;
     hud.setHandle(w);
@@ -637,7 +806,7 @@ async function main() {
     sound.press();
   };
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'm' && !(e.target instanceof HTMLInputElement)) sound.press();
+    if (e.key === 'm' && !(e.target instanceof HTMLInputElement) && !musicMode) sound.press();
   });
 
   autoBtn.onclick = () => {
@@ -716,13 +885,14 @@ async function main() {
   // Light: Photo, Dark field, Rheinberg or Frosted (L steps through them). Only the shading changes.
   const lightBtn = document.querySelector<HTMLButtonElement>('#light')!;
   const syncLight = () => {
-    setLabel(lightBtn, 'Light', `: ${LIGHTS[light].label}`);
-    lightBtn.title = `${LIGHTS[light].title} (L)`;
+    setLabel(lightBtn, 'Light', `: ${music && beatLight ? 'On the beat' : LIGHTS[light].label}`);
+    lightBtn.title = music && beatLight ? 'The light changes on the beat (L)' : `${LIGHTS[light].title} (L)`;
     document.body.classList.toggle('bright', LIGHTS[light].key === 'frost');
   };
   syncLight();
   const setLight = (i: number) => {
     light = i;
+    beatLight = false;
     saveLight(light);
     syncLight();
   };
@@ -730,25 +900,44 @@ async function main() {
     closeMenus();
     setLight((light + 1) % LIGHTS.length);
   };
-  dropdown(lightBtn, () =>
-    LIGHTS.map((l, i) => ({ label: l.label, title: l.title, checked: i === light, select: () => setLight(i) })),
-  );
+  dropdown(lightBtn, () => [
+    ...(music
+      ? [
+          {
+            label: 'On the beat',
+            title: 'Change the light on a beat every so often, as the old visualizers changed presets',
+            checked: beatLight,
+            select: () => {
+              beatLight = true;
+              lightChanged = performance.now();
+              syncLight();
+            },
+          },
+        ]
+      : []),
+    ...LIGHTS.map((l, i) => ({ label: l.label, title: l.title, checked: i === light && !(music && beatLight), select: () => setLight(i) })),
+  ]);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'l' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) cycleLight();
   });
   about(document.querySelector<HTMLButtonElement>('#about')!);
   document.querySelector<HTMLButtonElement>('#next')!.onclick = next;
+  // With a song playing the player keys pause the song, which pauses the growth with it.
+  const playPause = () => {
+    if (music && musicIn.kind === 'file') musicIn.toggle();
+    else hold = !hold;
+  };
   holdBtn.onclick = (e) => {
     e.stopPropagation();
-    hold = !hold;
+    playPause();
   };
   // The player keys sit beside the weather diagram, in the room to its right.
   const nowRow = document.createElement('div');
   nowRow.id = 'now';
   const diagram = document.querySelector('#nakaya')!;
   diagram.before(nowRow);
-  nowRow.append(diagram, document.querySelector('#transport')!);
-  canvas.addEventListener('click', () => !prototype && next());
+  nowRow.append(diagram, spectrum, document.querySelector('#transport')!);
+  canvas.addEventListener('click', () => !prototype && !musicMode && next());
   backBtn.onclick = (e) => {
     e.stopPropagation();
     if (historyIndex() > 0) history.back();
@@ -764,15 +953,16 @@ async function main() {
     if (e.key === ' ' || e.key === 'k') {
       e.preventDefault();
       if (holdBtn.disabled) next();
-      else hold = !hold;
+      else playPause();
     } else if (e.key === 'n') next();
+    else if (musicMode) return;
     else if (e.key === 'w') setSteering(!steering);
     else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
     else if (e.key === 'ArrowRight') history.forward();
   });
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
   window.addEventListener('popstate', () => {
-    if (prototype) return;
+    if (prototype || musicMode) return;
     const f = parseHash();
     const samePath = (f?.path ? encodePath(f.path) : '') === (steer ? encodePath(steer.codes) : '');
     if (f === null || (f.seed === recipe.seed && f.n === engine.n && samePath && phase !== 'fadeOut')) return;
@@ -1213,7 +1403,7 @@ async function main() {
 
   const describeFlake = () =>
     steer
-      ? `Steered${steer.live ? ' (live)' : ''}: ${summary(steer.codes).map((r) => regimeLabel(r.regime)).join(' → ')}`
+      ? `${music && steer.live ? 'Music' : 'Steered'}${steer.live ? ' (live)' : ''}: ${summary(steer.codes).map((r) => regimeLabel(r.regime)).join(' → ')}`
       : recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
   // The info line leaves out a steered flake's path (the line above it names the weather).
   const shortId = () => flakeId().replace(/~[\w-]+/, '');
@@ -1255,7 +1445,7 @@ async function main() {
   const journal = new Journal({
     current: currentFlake,
     grow(id) {
-      if (skyMode || mapMode || fallMode) {
+      if (skyMode || mapMode || fallMode || musicMode) {
         location.href = `${location.pathname}#${id}`; // the demo regrows it; the sky panel or the map would not match
         return;
       }
@@ -1573,6 +1763,71 @@ async function main() {
   } else if (linked) start(linked.seed, false, linked.n, linked.path, linked.size);
   else start(randomSeed(), false);
 
+  // One frame of the visualizer: hear, pay for the path, move the camera and the light.
+  const listenFrame = (now: number, dt: number, stats: Stats) => {
+    mf = musicIn.read(now);
+    const growing = (phase === 'growing' || phase === 'fadeIn') && steer?.live && !hold && until === 0;
+    if (mf.sounding && growing) {
+      fuel = Math.min(fuel + mf.energy * dt, 3 * MUSIC_BUCKET_FUEL);
+      const w = musicWeather(mf);
+      const k = mf.energy * dt;
+      acc = { t: acc.t + w.t * k, s: acc.s + w.s * k, w: acc.w + k };
+    }
+    if (mf.sounding && phase === 'holding') heardMs += dt * 1000;
+    hud.setHandle(mf.sounding ? musicWeather(mf) : null);
+    drawSpectrum();
+
+    // The camera: spins with the loudness and lurches on a beat, breathes in and out
+    // (panning over the arms when close), and starts close on a small crystal.
+    const e = mf.energy;
+    cam.t += dt * (0.08 + 0.9 * e);
+    cam.kick = mf.kick;
+    if (mf.beat) cam.spin += (Math.random() < 0.5 ? -1 : 1) * 0.5 * mf.bass;
+    cam.spin *= Math.exp(-dt / 0.6);
+    cam.rot += dt * (0.03 + 0.35 * e + cam.spin);
+    const grown = Math.max(0.12, stats.radius / Math.max(1, framedRadius()));
+    const fill = Math.min(1, Math.max(0.3, grown * 1.5));
+    cam.fill += (fill - cam.fill) * Math.min(1, dt / 1.5);
+    const breathe = 0.5 + 0.5 * Math.sin(cam.t * 0.37);
+    const close = 0.3 * breathe * cam.fill; // only once the flake is big enough to look into
+    const zoom = cam.fill * (1 - close) * (1 - 0.06 * cam.kick);
+    cam.zoom += (zoom - cam.zoom) * Math.min(1, dt / 0.25);
+    const reach = 1.4 * close; // screen units, more the closer in
+    cam.pan = [reach * Math.sin(cam.t * 0.23), reach * Math.cos(cam.t * 0.31)];
+    cam.hue += dt * (0.01 + 0.25 * mf.treble);
+
+    // The light changes on a beat, as the old visualizers changed their presets.
+    const since = now - lightChanged;
+    if (beatLight && mf.sounding && ((mf.beat && since > MUSIC_LIGHT_MS[0]) || since > MUSIC_LIGHT_MS[1])) {
+      light = (light + 1 + Math.floor(Math.random() * (LIGHTS.length - 1))) % LIGHTS.length;
+      lightChanged = now;
+      syncLight();
+    }
+  };
+  // The spectrum, as bars with falling peaks.
+  const peaks = new Float32Array(mf.bands.length);
+  const drawSpectrum = () => {
+    if (spectrum.hidden) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(spectrum.clientWidth * dpr);
+    const h = Math.round(spectrum.clientHeight * dpr);
+    if (!w || !h) return;
+    if (spectrum.width !== w || spectrum.height !== h) Object.assign(spectrum, { width: w, height: h });
+    const g = spectrum.getContext('2d')!;
+    g.clearRect(0, 0, w, h);
+    const n = mf.bands.length;
+    const bw = w / n;
+    for (let i = 0; i < n; i++) {
+      const v = mf.bands[i];
+      peaks[i] = Math.max(v, peaks[i] - 0.012);
+      const bh = Math.max(1 * dpr, v * h);
+      g.fillStyle = `hsla(${200 - 170 * v}, 80%, ${60 + 20 * v}%, ${0.35 + 0.6 * v})`;
+      g.fillRect(i * bw + dpr, h - bh, bw - 2 * dpr, bh);
+      g.fillStyle = 'rgba(230, 240, 255, 0.8)';
+      g.fillRect(i * bw + dpr, h - peaks[i] * h - 2 * dpr, bw - 2 * dpr, 1.5 * dpr);
+    }
+  };
+
   let fps = 0;
   let fpsFrames = 0;
   let fpsStart = performance.now();
@@ -1595,6 +1850,8 @@ async function main() {
     }
 
     const stats = engine.latestStats;
+    const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
+    if (music) listenFrame(now, dt, stats);
 
     fade = 1;
     time = (now % 10000) / 1000;
@@ -1610,6 +1867,8 @@ async function main() {
     } else if (phase === 'holding') {
       // The journal open (browsing, or naming a new pin) holds the flake too.
       if (auto && !autoHeld() && !steering && until === 0 && !journal.open && t > HOLD_MS) next();
+      // A finished music flake gives way to the next once enough sound has been heard.
+      if (music && !autoHeld() && until === 0 && !journal.open && heardMs > MUSIC_HOLD_MS) next();
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {
@@ -1662,7 +1921,9 @@ async function main() {
       engine.setMaxSteps(stats.grown);
     }
     lastFrame = now;
-    const steps = !grow || held ? 0 : stepsPerFrame;
+    // Music: only sound grows the flake, faster the louder; silence, nothing.
+    const loud = music && steer?.live ? (mf.sounding ? 0.2 + 0.8 * mf.energy : 0) : 1;
+    const steps = !grow || held ? 0 : Math.round(stepsPerFrame * loud);
     const v = screenView();
     // The film grain moves with time; a still picture keeps the grain it has.
     const key = JSON.stringify({ ...v, time: 0, w: canvas.width, h: canvas.height, n: engine.n, s: stats.grown, r: stats.radius }, (_, x) =>

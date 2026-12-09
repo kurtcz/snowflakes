@@ -1,7 +1,7 @@
 // A switcher between the demo and the prototypes built on it, so each one stays
 // a click away. Prototypes are kept for coming back to, not as finished modes.
 
-export type Mode = 'demo' | 'puzzle' | 'sky' | 'map' | 'fall' | 'globe';
+export type Mode = 'demo' | 'music' | 'puzzle' | 'sky' | 'map' | 'fall' | 'globe';
 
 interface Entry {
   mode: Mode;
@@ -13,6 +13,13 @@ interface Entry {
 
 const ENTRIES: Entry[] = [
   { mode: 'demo', label: 'Snowflakes', short: 'Flakes', title: 'The original demo: endless grown flakes, and Steer', query: '' },
+  {
+    mode: 'music',
+    label: 'Music',
+    short: 'Music',
+    title: 'A song grows the flake, like an old media-player visualizer: play a file or use the microphone. Silence stops the growth',
+    query: 'music',
+  },
   {
     mode: 'puzzle',
     label: 'Reverse the weather',
