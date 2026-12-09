@@ -60,6 +60,9 @@ export class MusicInput {
   private lastAll = -140; // dB: the latest level of the whole band, for state()
   private mean: number | null = null; // dB: the level, averaged over about a second
   private waver = 3; // dB: how far the level strays from that average, averaged too
+  private lastSum = NaN; // the previous frame's spectrum, summed: the same again means no new audio
+  private stuckS = 0; // seconds the spectrum hasn't changed
+  private lastRevive = 0; // ms: when the microphone was last reconnected
   private peak = -40; // dB: the recent loudest band, so levels read the same for quiet and loud music
   private bassAvg = 0;
   private lastBeat = -Infinity;
@@ -125,9 +128,7 @@ export class MusicInput {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     const ctx = this.context();
-    this.stream = stream;
-    this.source = ctx.createMediaStreamSource(stream);
-    this.source.connect(this.analyser!); // not to the speakers: no feedback
+    this.attachMic(ctx, stream);
     this.kind = 'mic';
     this.title = 'Microphone';
     this.floor = -80;
@@ -135,6 +136,46 @@ export class MusicInput {
     this.waver = 3;
     this.peak = -120; // rises to the first sound at once
     this.onChange?.();
+  }
+
+  private attachMic(ctx: AudioContext, stream: MediaStream) {
+    this.stream = stream;
+    this.source = ctx.createMediaStreamSource(stream);
+    this.source.connect(this.analyser!); // not to the speakers: no feedback
+    this.stuckS = 0;
+    const track = stream.getAudioTracks()[0];
+    if (track) track.onended = () => void this.revive();
+  }
+
+  /**
+   * The microphone stopped feeding the page (the system took it, the audio
+   * device changed, the context was suspended): the spectrum froze until a
+   * reload. Resume the context and, if that isn't enough, open the microphone
+   * again, keeping the levels it had learned.
+   */
+  private async revive() {
+    const ctx = this.ctx;
+    if (this.kind !== 'mic' || !ctx || performance.now() - this.lastRevive < 4000) return;
+    this.lastRevive = performance.now();
+    if (ctx.state !== 'running') {
+      await ctx.resume().catch(() => {});
+      if ((ctx.state as AudioContextState) === 'running' && this.stream?.getAudioTracks()[0]?.readyState === 'live') return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      if (this.kind !== 'mic') return stream.getTracks().forEach((t) => t.stop());
+      this.stream?.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+      this.source?.disconnect();
+      this.attachMic(ctx, stream);
+      this.onChange?.();
+    } catch {
+      /* not allowed any more: it stays silent, and the menu still offers Microphone */
+    }
   }
 
   /** Play a local file through the speakers and listen to it. */
@@ -224,6 +265,18 @@ export class MusicInput {
     const dt = Math.min(0.1, Math.max(0, (now - this.lastT) / 1000));
     this.lastT = now;
     a.getFloatFrequencyData(spec);
+    // A live microphone never gives the same spectrum twice; the same one again
+    // means no audio is arriving. Don't show (or grow from) the frozen frame, and
+    // after a second and a half reconnect.
+    let sum = 0;
+    for (let i = 0; i < spec.length; i += 7) sum += spec[i];
+    this.stuckS = sum === this.lastSum ? this.stuckS + dt : 0;
+    this.lastSum = sum;
+    if (this.kind === 'mic' && this.stuckS > 0.25) {
+      if (this.stuckS > 1.5) void this.revive();
+      this.kick = 0;
+      return SILENT;
+    }
     const binHz = this.ctx.sampleRate / a.fftSize;
     const power = (lo: number, hi: number) => {
       const i0 = Math.max(1, Math.round(lo / binHz));

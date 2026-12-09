@@ -2259,11 +2259,16 @@ async function main() {
       fpsFrames++;
       inFlight++;
       const drawn = { c: v.centre as [number, number], r: v.viewRadius };
-      engine.frame(steps, v).then(() => {
-        inFlight--;
-        shown = drawn;
-        syncBackbuffer();
-      });
+      // A frame that fails still leaves the queue: else a few failures fill it and
+      // every frame after is skipped, the flake and the spectrum frozen until a reload.
+      engine
+        .frame(steps, v)
+        .then(() => {
+          shown = drawn;
+          syncBackbuffer();
+        })
+        .catch((err) => console.warn('Snowflakes: a frame failed', err))
+        .finally(() => inFlight--);
     }
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
