@@ -310,6 +310,10 @@ body.sky #rewind, body.fall #rewind {
     top: max(14px, env(safe-area-inset-top));
     right: 370px;
     max-width: min(520px, calc(100vw - 890px));
+  }
+  body.journal-open #info {
+    right: calc(var(--album-w, 356px) + 14px);
+    max-width: min(520px, calc(100vw - 534px - var(--album-w, 356px)));
     text-align: right;
   }
 }
@@ -384,6 +388,14 @@ body.sky #rewind, body.fall #rewind {
     right: max(14px, env(safe-area-inset-right));
     margin-bottom: 10px; /* clear of the button bar below */
   }
+}
+/* The album star: an outline, filled once the flake is in the album. */
+#transport #pin path {
+  fill: none;
+  stroke-width: 1.9;
+}
+#transport #pin[aria-pressed='true'] path {
+  fill: currentColor;
 }
 /* Sound: waves when on, a cross when off. */
 #transport #sound .off,
@@ -1070,14 +1082,18 @@ body.sky #detail, body.fall #detail {
 }
 
 /* The journal (src/journal.ts): pinned flakes, docked on the right. */
+/* It is as tall as its flakes need (up to the screen), and as wide as the player dragged it. */
 #journal {
   position: fixed;
   top: 0;
   right: 0;
-  bottom: 0;
   z-index: 3;
   box-sizing: border-box;
-  width: 356px;
+  width: var(--album-w, 356px);
+  max-height: 100vh;
+  max-height: 100dvh;
+  border-bottom-left-radius: 14px;
+  border-bottom: 1px solid rgba(160, 190, 220, 0.15);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1086,14 +1102,51 @@ body.sky #detail, body.fall #detail {
   border-left: 1px solid rgba(160, 190, 220, 0.15);
   backdrop-filter: blur(10px);
   color: #cfe0f0;
+  overflow: hidden;
+}
+/* The list scrolls; the title and the note stay put. */
+#journal .j-list {
+  min-height: 0;
   overflow-y: auto;
+  flex: 0 1 auto;
+}
+/* The handle: the left edge beside the flake, a bar at the top of the sheet on phones. */
+.j-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 12px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.j-grip::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 4px;
+  height: 44px;
+  margin-top: -22px;
+  border-radius: 2px;
+  background: rgba(200, 225, 250, 0.25);
+  transition: background 0.15s;
+}
+.j-grip:hover::after,
+.j-grip:focus-visible::after,
+.j-grip.dragging::after {
+  background: rgba(200, 225, 250, 0.7);
+}
+.j-grip:focus-visible {
+  outline: none;
 }
 #journal[hidden] {
   display: none;
 }
 /* The HUD stays clear of the open journal; its buttons wrap rather than squeeze the left column. */
 body.journal-open #hud {
-  right: 356px;
+  right: var(--album-w, 356px);
 }
 body.journal-open #controls {
   flex-wrap: wrap;
@@ -1213,14 +1266,33 @@ body.puzzle #journal-btn {
 }
 @media (max-width: 760px) {
   /* Narrow screens: a sheet over the lower part, the flake above. */
+  /* As tall as its flakes need, up to about half the screen, or as far as the player dragged it. */
   #journal {
-    top: 46vh;
+    top: auto;
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
     bottom: max(8px, env(safe-area-inset-bottom));
     width: auto;
+    max-height: var(--album-h, 54vh);
+    padding-top: 18px;
     border-radius: 14px;
     border: 1px solid rgba(160, 190, 220, 0.15);
+  }
+  .j-grip {
+    top: 0;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: 22px;
+    cursor: ns-resize;
+  }
+  .j-grip::after {
+    top: 7px;
+    left: 50%;
+    width: 40px;
+    height: 4px;
+    margin: 0 0 0 -20px;
   }
   body.journal-open #hud {
     right: 0;

@@ -20,8 +20,9 @@ let openMenu: { close: () => void } | null = null;
 /**
  * Make `button` open a menu of `items()` (read each time it opens, so the marks
  * are current). The button keeps its own label; update it as the choice changes.
+ * Returns a function that opens the menu.
  */
-export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]) {
+export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]): () => void {
   button.classList.add('has-menu');
   button.setAttribute('aria-haspopup', 'menu');
   button.setAttribute('aria-expanded', 'false');
@@ -128,6 +129,7 @@ export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]) {
       open();
     }
   });
+  return open;
 }
 
 /** Close whichever menu is open (a shortcut key changed the choice meanwhile). */

@@ -138,8 +138,12 @@ export async function messageLayer(w: number, h: number, text = message) {
   };
 }
 
-/** The message card: written above the Save button; closes on Done, Esc or a click outside. */
-export function editMessage(button: HTMLButtonElement, onChange: () => void) {
+/**
+ * The message card, written above the Save or Share button. Done, Remove and Esc
+ * go `back` (to the menu it came from: the picture is still to be made); a click
+ * outside keeps the text and just closes.
+ */
+export function editMessage(button: HTMLButtonElement, onChange: () => void, back?: () => void) {
   closeMenus();
   const card = document.createElement('div');
   card.className = 'menu message-card';
@@ -149,7 +153,7 @@ export function editMessage(button: HTMLButtonElement, onChange: () => void) {
   const title = document.createElement('strong');
   title.textContent = 'Message';
   const blurb = document.createElement('p');
-  blurb.textContent = 'Written under the flake on saved pictures, videos and shares.';
+  blurb.textContent = 'Written under the flake on saved and shared pictures and videos.';
   const area = document.createElement('textarea');
   area.rows = 3;
   area.maxLength = MAX_LEN;
@@ -205,16 +209,17 @@ export function editMessage(button: HTMLButtonElement, onChange: () => void) {
   place();
   area.addEventListener('input', place);
 
-  const close = (keep: boolean) => {
+  const close = (keep: boolean, toMenu = true) => {
     if (!card.isConnected) return;
     if (keep) setMessage(area.value);
     card.remove();
     removeEventListener('pointerdown', onDown, true);
     button.focus({ preventScroll: true });
     onChange();
+    if (toMenu) back?.();
   };
   const onDown = (e: PointerEvent) => {
-    if (!card.contains(e.target as Node)) close(true);
+    if (!card.contains(e.target as Node)) close(true, false);
   };
   // Keys typed here stay here (Space grows a new flake, S saves…).
   card.addEventListener('keydown', (e) => {

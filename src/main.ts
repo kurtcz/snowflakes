@@ -58,7 +58,7 @@ import { initGlobe } from './globe';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
 import { LIGHTS, loadLight, saveLight } from './light';
-import { closeMenus, dropdown } from './menu';
+import { closeMenus, dropdown, type MenuItem } from './menu';
 import { balanceRows } from './rows';
 import { about } from './about';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
@@ -794,8 +794,11 @@ async function main() {
     rime,
   });
 
-  // Save: a menu of the still (PNG) and a video of the growth at a chosen length.
+  // Save and Share: the same menu of the still (PNG), a video of the growth at a
+  // chosen length and the card's message; Save keeps it, Share sends it with the link.
+  type Via = 'save' | 'share';
   const saveBtn = document.querySelector<HTMLButtonElement>('#save')!;
+  const shareBtn = document.querySelector<HTMLButtonElement>('#share')!;
   const exportName = (ext: string) => `snowflake-${flakeId().replace('/', '-')}${ext}`;
   const exportFailed = (err: unknown) => {
     if (native && mobile) toast((err as Error).message);
@@ -827,30 +830,36 @@ async function main() {
   }
   let exporting = false;
   let videoJob: AbortController | null = null;
-  // A video whose save needs a fresh tap (a share sheet after a long export, iOS).
-  let readyVideo: { blob: Blob; name: string; note?: string } | null = null;
+  let videoVia: Via = 'save'; // the button the video being made belongs to
+  // A video whose save or share needs a fresh tap (a share sheet after a long export).
+  type Ready = { blob: Blob; name: string; note?: string; via: Via };
+  let readyVideo: Ready | null = null;
   const syncSave = (progress?: string) => {
-    saveBtn.textContent = progress ?? (readyVideo ? 'Save: video ready' : 'Save');
-    saveBtn.title = videoJob ? 'Recording the growth video: open to stop' : 'Save a high-resolution PNG (S) or a video of the growth (V)';
+    const busy = videoJob ? videoVia : null;
+    saveBtn.textContent = (busy === 'save' && progress) || (readyVideo?.via === 'save' ? 'Save: video ready' : 'Save');
+    shareBtn.textContent = (busy === 'share' && progress) || (readyVideo?.via === 'share' ? 'Share: video ready' : 'Share');
+    saveBtn.title = busy ? 'Making the growth video: open to stop' : 'Save a high-resolution PNG (S) or a video of the growth (V)';
+    shareBtn.title = busy ? 'Making the growth video: open to stop' : 'Send a link to this flake, with its picture or a video of its growth';
   };
   syncSave();
-  const keepVideo = async (blob: Blob, name: string, note?: string) => {
+  const keepVideo = async (video: Ready) => {
+    const { blob, name, note, via } = video;
     try {
-      const done = await saveFile(blob, name);
+      const done = via === 'save' ? await saveFile(blob, name) : await shareExport(blob, name);
       readyVideo = null;
       if (done && note) toast(`${done} · ${note}`, 4000);
       else if (done || note) toast((done || note)!, note ? 4000 : undefined);
     } catch (err) {
       // Share sheets need a recent tap, and the export took a while: ask for one.
       if ((err as DOMException).name === 'NotAllowedError') {
-        readyVideo = { blob, name, note };
-        toast('Video ready: tap Save to keep it');
+        readyVideo = video;
+        toast(via === 'save' ? 'Video ready: tap Save to keep it' : 'Video ready: tap Share to send it');
       } else exportFailed(err);
     }
     syncSave();
   };
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const saveVideo = async (seconds: number) => {
+  const saveVideo = async (seconds: number, via: Via = 'save') => {
     if (videoJob || exporting) return;
     if (!videoSupported()) {
       toast('This browser cannot record video (needs WebCodecs)');
@@ -863,6 +872,8 @@ async function main() {
       // Private mode.
     }
     const job = (videoJob = new AbortController());
+    videoVia = via;
+    readyVideo = null;
     // Browsers without AudioEncoder record the sound instead, which needs audio
     // started by this tap (iOS): made now, before any await.
     const capture = prepareSoundCapture();
@@ -938,7 +949,7 @@ async function main() {
           },
         });
         exporting = false;
-        await keepVideo(blob, name, withSound ? undefined : 'no sound: this browser cannot encode audio');
+        await keepVideo({ blob, name, via, note: withSound ? undefined : 'no sound: this browser cannot encode audio' });
       } finally {
         offscreen.dispose();
       }
@@ -953,31 +964,41 @@ async function main() {
       syncSave();
     }
   };
-  dropdown(saveBtn, () =>
-    videoJob
-      ? [{ label: 'Stop the video', select: () => videoJob?.abort() }]
-      : [
-          ...(readyVideo
-            ? [{ label: 'Keep the video', hint: 'ready', select: () => readyVideo && void keepVideo(readyVideo.blob, readyVideo.name, readyVideo.note) }]
-            : []),
-          { label: 'Image', hint: 'PNG · S', title: 'High-resolution still, 4096 px on the long side', select: () => void saveImage() },
-          { heading: videoSupported() ? 'Video of the growth (MP4)' : 'Video: not supported in this browser' },
-          ...VIDEO_DURATIONS.map((d) => ({
-            label: `${d} seconds`,
-            hint: d === videoSeconds ? 'V' : undefined,
-            title: `${VIDEO_LONG_SIDE} px, ${d} s: the flake grows from a seed crystal, then holds`,
-            disabled: !videoSupported(),
-            select: () => void saveVideo(d),
-          })),
-          { heading: 'Card' },
-          {
-            label: getMessage() ? `“${messageLabel()}”` : 'Add a message…',
-            hint: getMessage() ? 'edit' : undefined,
-            title: 'A greeting written under the flake on saved pictures and videos',
-            select: () => editMessage(saveBtn, syncSave),
-          },
-        ],
-  );
+  const openMenu: Partial<Record<Via, () => void>> = {};
+  const exportMenu =
+    (via: Via) =>
+    (): MenuItem[] => {
+      const btn = via === 'save' ? saveBtn : shareBtn;
+      if (videoJob) return [{ label: 'Stop the video', select: () => videoJob?.abort() }];
+      const ready = readyVideo?.via === via ? readyVideo : null;
+      return [
+        ...(ready ? [{ label: via === 'save' ? 'Keep the video' : 'Send the video', hint: 'ready', select: () => void keepVideo(ready) }] : []),
+        ...(via === 'save'
+          ? [{ label: 'Image', hint: 'PNG · S', title: 'High-resolution still, 4096 px on the long side', select: () => void saveImage() }]
+          : [
+              { label: 'Image', hint: 'and link', title: 'The picture, with a link that regrows this exact flake', select: () => void sharePicture(true) },
+              { label: 'Link only', title: 'A link that regrows this exact flake', select: () => void sharePicture(false) },
+            ]),
+        { heading: videoSupported() ? `Video of the growth (MP4${via === 'share' ? ', with the link' : ''})` : 'Video: not supported in this browser' },
+        ...VIDEO_DURATIONS.map((d) => ({
+          label: `${d} seconds`,
+          hint: via === 'save' && d === videoSeconds ? 'V' : undefined,
+          title: `${VIDEO_LONG_SIDE} px, ${d} s: the flake grows from a seed crystal, then holds`,
+          disabled: !videoSupported(),
+          select: () => void saveVideo(d, via),
+        })),
+        { heading: 'Card' },
+        {
+          label: getMessage() ? `“${messageLabel()}”` : 'Add a message…',
+          hint: getMessage() ? 'edit' : undefined,
+          title: 'A greeting written under the flake on saved and shared pictures and videos',
+          // Done brings the menu back: the message is a step on the way to the picture.
+          select: () => editMessage(btn, syncSave, () => openMenu[via]?.()),
+        },
+      ];
+    };
+  openMenu.save = dropdown(saveBtn, exportMenu('save'));
+  openMenu.share = dropdown(shareBtn, exportMenu('share'));
   window.addEventListener('keydown', (e) => {
     if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // the map and the globe save their own pictures
     if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
@@ -1014,34 +1035,64 @@ async function main() {
   };
 
   // Share the link (it regrows this exact flake); where the platform accepts files,
-  // the picture goes with it.
-  const shareBtn = document.querySelector<HTMLButtonElement>('#share')!;
-  shareBtn.onclick = async (e) => {
-    e.stopPropagation();
+  // the picture (or the video) goes with it.
+  const shareInfo = () => {
     const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : mapMode ? shareLink(flakeId()) : location.href;
-    const title = `Snowflake ${flakeId()}`;
-    const text = describeFlake();
+    return { url, title: `Snowflake ${flakeId()}`, text: describeFlake() };
+  };
+  /** Send an export with the link; where files can't be shared, keep it and copy the link. */
+  const shareExport = async (blob: Blob, name: string): Promise<string | null> => {
+    const { url, title, text } = shareInfo();
+    if (nativeShare) {
+      await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, { blob, name });
+      return null;
+    }
+    const file = new File([blob], name, { type: blob.type || (name.endsWith('.mp4') ? 'video/mp4' : 'image/png') });
+    const data: ShareData = url ? { title, text, url, files: [file] } : { title, text: `${text} · #${flakeId()}`, files: [file] };
+    if (navigator.share && navigator.canShare?.(data)) {
+      try {
+        await navigator.share(data);
+      } catch (err) {
+        if ((err as DOMException).name !== 'AbortError') throw err;
+      }
+      return null;
+    }
+    const saved = await saveFile(blob, name);
+    try {
+      await copyText(url || `#${flakeId()}`);
+      return `${saved || 'Saved'} · link copied (this browser cannot share files)`;
+    } catch {
+      return saved;
+    }
+  };
+  const sharePicture = async (withPicture: boolean) => {
+    const { url, title, text } = shareInfo();
     shareBtn.disabled = true;
     try {
-      if (nativeShare) {
+      if (nativeShare && !withPicture) {
+        await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`);
+      } else if (nativeShare) {
         const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
         await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, {
           blob,
           name: `snowflake-${flakeId().replace('/', '-')}.png`,
         });
-      } else if (navigator.share) {
-        let data: ShareData = url ? { title, text, url } : { title, text: `${text} · #${flakeId()}` };
-        if (navigator.canShare?.({ files: [new File([], 'x.png', { type: 'image/png' })] })) {
-          const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
-          const file = new File([blob], `snowflake-${flakeId().replace('/', '-')}.png`, { type: 'image/png' });
-          if (navigator.canShare({ ...data, files: [file] })) data = { ...data, files: [file] };
-        }
+      } else if (withPicture) {
+        const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
         try {
-          await navigator.share(data);
+          const done = await shareExport(blob, `snowflake-${flakeId().replace('/', '-')}.png`);
+          if (done) toast(done, 4000);
         } catch (err) {
-          // The PNG render can outlast the click's user activation: retry with the link.
-          if ((err as DOMException).name === 'NotAllowedError' && data.files) await navigator.share({ ...data, files: undefined });
-          else if ((err as DOMException).name !== 'AbortError') throw err;
+          // The PNG render can outlast the click's user activation: send the link alone.
+          if ((err as DOMException).name === 'NotAllowedError' && navigator.share)
+            await navigator.share(url ? { title, text, url } : { title, text: `${text} · #${flakeId()}` });
+          else throw err;
+        }
+      } else if (navigator.share) {
+        try {
+          await navigator.share(url ? { title, text, url } : { title, text: `${text} · #${flakeId()}` });
+        } catch (err) {
+          if ((err as DOMException).name !== 'AbortError') throw err;
         }
       } else {
         await copyText(url || `#${flakeId()}`);
@@ -1160,8 +1211,8 @@ async function main() {
     const pinned = cur !== null && journal.has(cur);
     pinBtn.disabled = cur === null;
     pinBtn.setAttribute('aria-pressed', String(pinned));
-    pinBtn.textContent = pinned ? 'Pinned' : 'Pin';
-    pinBtn.title = cur === null ? 'Pin it once it has grown (P)' : pinned ? 'In your journal: open it there (P)' : 'Pin this flake to your journal (P)';
+    pinBtn.setAttribute('aria-label', pinned ? 'In your album' : 'Add to album');
+    pinBtn.title = cur === null ? 'Add it to your album once it has grown (P)' : pinned ? 'In your album: open it there (P)' : 'Add this flake to your album (P)';
     journalBtn.setAttribute('aria-pressed', String(journal.open));
     journal.sync();
   };
@@ -1169,7 +1220,7 @@ async function main() {
     if (puzzleMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
     if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // nothing to pin on the map or the globe itself
     if (e.key === 'p') pin();
-    else if (e.key === 'j') journal.toggle();
+    else if (e.key === 'a' || e.key === 'j') journal.toggle();
     else if (e.key === 'Escape' && journal.open) journal.close();
   });
 

@@ -69,7 +69,7 @@ class MainActivity : TauriActivity() {
           type = "text/plain"
         } else {
           val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", exported(name))
-          type = "image/png"
+          type = if (name.endsWith(".mp4")) "video/mp4" else "image/png"
           putExtra(Intent.EXTRA_STREAM, uri)
           clipData = android.content.ClipData.newRawUri(null, uri)
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
