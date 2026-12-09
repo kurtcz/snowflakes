@@ -603,8 +603,12 @@ async function main() {
   });
 
 
+  // A flake stopped short (a landing from The Fall) is framed at the size it reached,
+  // not left as a speck in the middle of a full-size view.
+  const framedRadius = () =>
+    !flying && steer?.size && steer.size < BUCKETS ? stopRadius * Math.max(0.25, steer.size / BUCKETS) : stopRadius;
   const view = (): ViewParams => ({
-    viewRadius: stopRadius * 1.08,
+    viewRadius: framedRadius() * 1.08,
     massRef: 2.2,
     relief: 2.0,
     hue: recipe.hue,
