@@ -8,6 +8,7 @@
 // strikes a deep chime, and the finished flake a closing chord.
 
 import { T_RANGE, mulberry32, type WeatherPoint } from './params';
+import { mobile } from './platform';
 import { BUCKETS } from './steer';
 
 const PENTATONIC = [0, 2, 4, 7, 9];
@@ -23,8 +24,12 @@ interface Graph {
   wet: GainNode;
 }
 
-/** The mixer: a gentle compressor, and a cold, long room (noise with an exponential tail). */
-function buildGraph(ctx: BaseAudioContext, gain: number): Graph {
+/**
+ * The mixer: a gentle compressor, and a cold, long room (noise with an
+ * exponential tail). `tail` cuts the room short (seconds) where the CPU is
+ * tight: the same decay, only its last, faint part dropped.
+ */
+function buildGraph(ctx: BaseAudioContext, gain: number, tail = 3.2): Graph {
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -18;
   comp.ratio.value = 4;
@@ -33,12 +38,13 @@ function buildGraph(ctx: BaseAudioContext, gain: number): Graph {
   out.gain.value = gain;
   out.connect(comp);
   const verb = ctx.createConvolver();
-  const len = Math.floor(ctx.sampleRate * 3.2);
+  const full = Math.floor(ctx.sampleRate * 3.2);
+  const len = Math.min(full, Math.floor(ctx.sampleRate * tail));
   const ir = ctx.createBuffer(2, len, ctx.sampleRate);
   const rand = mulberry32(0x5eed);
   for (let ch = 0; ch < 2; ch++) {
     const d = ir.getChannelData(ch);
-    for (let i = 0; i < len; i++) d[i] = (rand() * 2 - 1) * Math.exp((-i / len) * 7);
+    for (let i = 0; i < len; i++) d[i] = (rand() * 2 - 1) * Math.exp((-i / full) * 7);
   }
   verb.buffer = ir;
   const wet = ctx.createGain();
@@ -202,8 +208,16 @@ export class FlakeSound {
     if (!this.ctx) {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
-      const ctx = new Ctx();
-      this.graph = buildGraph(ctx, this.on ? 0.5 : 0);
+      // 'playback' asks for larger buffers than the default: on phones the small
+      // ones run dry while the GPU is busy growing the flake, and the audio crackles.
+      let ctx: AudioContext;
+      try {
+        ctx = new Ctx({ latencyHint: 'playback' });
+      } catch {
+        ctx = new Ctx(); // old WebKit takes no options
+      }
+      // Phones: a shorter room (−42 dB where it is cut) halves the reverb's work.
+      this.graph = buildGraph(ctx, this.on ? 0.5 : 0, mobile ? 2.2 : 3.2);
       ctx.onstatechange = () => this.changed();
       this.ctx = ctx;
     }
@@ -228,7 +242,7 @@ export class FlakeSound {
     pan.connect(g.wet);
     for (const [ratio, amp] of opts.partials) {
       const f = hz * ratio;
-      if (f > 16000) continue;
+      if (f > 16000 || amp < 0.02) continue; // inaudible: spare the oscillator
       const osc = ctx.createOscillator();
       osc.frequency.value = f;
       const partial = ctx.createGain();
