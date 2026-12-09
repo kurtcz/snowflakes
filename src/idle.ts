@@ -6,6 +6,25 @@
 
 const IDLE_MS = 3000;
 
+// While the bars slide, and just after a button or a key is pressed, the
+// flake's GPU work waits (main.ts asks here): the slide, or the button's new
+// label, gets the GPU and the main thread to itself and shows at once, smoothly.
+// The last frame stays on screen; the growth resumes right after.
+let yieldEnd = 0;
+export const yielding = (now: number) => now < yieldEnd;
+const yieldFor = (ms: number) => (yieldEnd = Math.max(yieldEnd, performance.now() + ms));
+const PRESS_MS = 200;
+
+// A press on a control (a button, a menu item, the slider) or a key: its answer first.
+window.addEventListener(
+  'pointerdown',
+  (e) => {
+    if ((e.target as Element | null)?.closest?.('button, a, input, select, [role="menuitem"], .menu')) yieldFor(PRESS_MS);
+  },
+  true,
+);
+window.addEventListener('keydown', (e) => !e.repeat && yieldFor(PRESS_MS), true);
+
 export function initIdle(busy: () => boolean) {
   const body = document.body;
   const mouse = matchMedia('(hover: hover) and (pointer: fine)');
@@ -13,7 +32,11 @@ export function initIdle(busy: () => boolean) {
   let timer = 0;
   let over = false; // the pointer is on a bar, a menu or a panel
 
-  const hide = () => body.classList.add('calm');
+  const hide = () => {
+    if (body.classList.contains('calm')) return;
+    yieldFor(650); // the 0.6 s slide out, and a frame to spare
+    body.classList.add('calm');
+  };
   const schedule = () => {
     clearTimeout(timer);
     if (!held && mouse.matches) timer = window.setTimeout(tryHide, IDLE_MS);
@@ -26,7 +49,10 @@ export function initIdle(busy: () => boolean) {
   };
   const wake = () => {
     if (held) return;
-    body.classList.remove('calm');
+    if (body.classList.contains('calm')) {
+      yieldFor(350); // the 0.3 s slide in
+      body.classList.remove('calm');
+    }
     schedule();
   };
 

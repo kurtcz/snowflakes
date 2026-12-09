@@ -61,7 +61,7 @@ import { LIGHTS, loadLight, otherLight, saveLight } from './light';
 import { closeMenus, dropdown, type MenuItem } from './menu';
 import { balanceRows } from './rows';
 import { about } from './about';
-import { initIdle } from './idle';
+import { initIdle, yielding } from './idle';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 import { prepareSoundCapture } from './audiorec';
 import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
@@ -2111,6 +2111,13 @@ async function main() {
       return;
     }
     if (now - lastDraw < (saver ? SAVER_FRAME_MS : MIN_FRAME_MS)) return;
+    // The bars are sliding, or a button or key was just pressed: the page gets the
+    // frame to itself, so the slide or the new label shows at once (src/idle.ts).
+    // The pause isn't growing time, so it doesn't count toward the time limit.
+    if (yielding(now)) {
+      lastFrame = now;
+      return;
+    }
     if (inFlight >= (saver ? 1 : MAX_IN_FLIGHT)) {
       skipped++;
       return;
