@@ -119,17 +119,20 @@ export async function measureGpu(engine: Backend): Promise<GpuSpeed> {
 // Time limit: some seeds (slow plate regimes) take minutes to reach the stop
 // radius. With a limit, growth stops after that many seconds of growing and the
 // flake stays at the size it reached. A viewing setting: links still regrow in full.
-export const TIME_LIMITS = [0, 10, 20, 30, 60, 120] as const; // seconds; 0 = no limit
+export const TIME_LIMITS = [0, 10, 20, 30, 60] as const; // seconds; 0 = no limit
+// Until the player picks one: slow seeds would otherwise grow for minutes.
+const DEFAULT_TIME_LIMIT = 30;
 const TIME_KEY = 'snowflakes.timeLimit';
 
 export const timeLimitName = (s: number) => (s === 0 ? 'None' : s < 60 ? `${s} s` : `${s / 60} min`);
 
 export function loadTimeLimit(): number {
   try {
-    const s = Number(localStorage.getItem(TIME_KEY));
-    return (TIME_LIMITS as readonly number[]).includes(s) ? s : 0;
+    const v = localStorage.getItem(TIME_KEY);
+    const s = Number(v);
+    return v !== null && (TIME_LIMITS as readonly number[]).includes(s) ? s : DEFAULT_TIME_LIMIT;
   } catch {
-    return 0;
+    return DEFAULT_TIME_LIMIT;
   }
 }
 

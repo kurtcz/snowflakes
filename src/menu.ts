@@ -7,6 +7,8 @@ export type MenuItem =
       label: string;
       /** Small text after the label (a size, a shortcut). */
       hint?: string;
+      /** A keyboard shortcut, drawn as a key cap. */
+      key?: string;
       title?: string;
       /** A choice (radio): marked when it is the current one. Leave out for an action. */
       checked?: boolean;
@@ -33,6 +35,7 @@ export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]): ()
     menu.className = 'menu';
     menu.setAttribute('role', 'menu');
     const entries: HTMLButtonElement[] = [];
+    const shortcuts = new Map<string, HTMLButtonElement>(); // a key cap's letter: its item
     for (const it of items()) {
       if ('heading' in it) {
         const h = document.createElement('div');
@@ -46,7 +49,7 @@ export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]): ()
       b.setAttribute('role', it.checked === undefined ? 'menuitem' : 'menuitemradio');
       if (it.checked !== undefined) b.setAttribute('aria-checked', String(it.checked));
       b.disabled = !!it.disabled;
-      if (it.title) b.title = it.title;
+      if (it.title || it.key) b.title = [it.title, it.key && `Keyboard shortcut: ${it.key}`].filter(Boolean).join('. ');
       const label = document.createElement('span');
       label.textContent = it.label;
       b.append(label);
@@ -54,6 +57,13 @@ export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]): ()
         const hint = document.createElement('small');
         hint.textContent = it.hint;
         b.append(hint);
+      }
+      if (it.key) {
+        const key = document.createElement('kbd');
+        key.textContent = it.key;
+        key.setAttribute('aria-label', `shortcut ${it.key}`);
+        b.append(key);
+        shortcuts.set(it.key.toLowerCase(), b);
       }
       b.onclick = (e) => {
         e.stopPropagation();
@@ -85,7 +95,12 @@ export function dropdown(button: HTMLButtonElement, items: () => MenuItem[]): ()
       e.stopPropagation();
       const live = entries.filter((b) => !b.disabled);
       const i = live.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === 'Escape') {
+      const shortcut = !e.metaKey && !e.ctrlKey && !e.altKey ? shortcuts.get(e.key.toLowerCase()) : undefined;
+      if (shortcut) {
+        // The key cap shown on an item works while the menu is open too.
+        e.preventDefault();
+        if (!shortcut.disabled) shortcut.click();
+      } else if (e.key === 'Escape') {
         close();
         button.focus({ preventScroll: true });
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

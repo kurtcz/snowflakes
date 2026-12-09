@@ -605,6 +605,26 @@ button.has-menu[aria-expanded='true'] {
   color: #8ea4ba;
   font-size: 0.82em;
 }
+/* A keyboard shortcut as a key cap; touch screens have no keys to press. */
+.menu button > span:first-child {
+  flex: 1; /* the hint and the key cap sit together at the right */
+}
+.menu kbd {
+  min-width: 1.4em;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border: 1px solid rgba(160, 190, 220, 0.35);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font: 600 0.78em/1.5 ui-sans-serif, system-ui, sans-serif;
+  text-align: center;
+  color: #b8cce0;
+}
+@media (hover: none) {
+  .menu kbd {
+    display: none;
+  }
+}
 .menu-heading {
   padding: 8px 12px 3px;
   font-size: 0.78em;
@@ -1554,8 +1574,16 @@ body.map #detail {
   }
 }
 /* Frosted light: the pane is bright, so the HUD and the top lines sit on a dark scrim. */
-body.bright #hud {
+/* The shade runs the full width, under the open album too, though the HUD stops at it. */
+body.bright #hud::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   background: linear-gradient(to top, rgba(2, 4, 10, 0.7), rgba(2, 4, 10, 0.45) 60%, transparent);
+}
+body.bright.journal-open #hud::before {
+  right: calc(-1 * var(--album-w, 356px));
 }
 body.bright #info {
   opacity: 0.9;

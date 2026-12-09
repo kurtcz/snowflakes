@@ -1461,7 +1461,7 @@ async function main() {
       return [
         ...(ready ? [{ label: via === 'save' ? 'Keep the video' : 'Send the video', hint: 'ready', select: () => void keepVideo(ready) }] : []),
         ...(via === 'save'
-          ? [{ label: 'Image', hint: 'PNG · S', title: 'High-resolution still, 4096 px on the long side', select: () => void saveImage() }]
+          ? [{ label: 'Image', hint: 'PNG', key: 'S', title: 'High-resolution still, 4096 px on the long side', select: () => void saveImage() }]
           : [
               { label: 'Image', hint: 'and link', title: 'The picture, with a link that regrows this exact flake', select: () => void sharePicture(true) },
               { label: 'Link only', title: 'A link that regrows this exact flake', select: () => void sharePicture(false) },
@@ -1469,7 +1469,7 @@ async function main() {
         { heading: videoSupported() ? `Video of the growth (MP4${via === 'share' ? ', with the link' : ''})` : 'Video: not supported in this browser' },
         ...VIDEO_DURATIONS.map((d) => ({
           label: `${d} seconds`,
-          hint: via === 'save' && d === videoSeconds ? 'V' : undefined,
+          key: via === 'save' && d === videoSeconds ? 'V' : undefined,
           title: `${VIDEO_LONG_SIDE} px, ${d} s: the flake grows from a seed crystal, then holds`,
           disabled: !videoSupported(),
           select: () => void saveVideo(d, via),
