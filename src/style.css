@@ -1338,6 +1338,7 @@ body.journal-open #hud {
   right: var(--album-w, 356px);
 }
 body.journal-open #controls {
+  flex: 1 1 0; /* stays on the pad's line and wraps there, never drops under it and lifts the pad */
   flex-wrap: wrap;
   justify-content: flex-end;
   min-width: 0;

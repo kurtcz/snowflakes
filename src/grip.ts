@@ -5,24 +5,42 @@
 /** Phones: docked panels become sheets over the lower part of the screen (as in style.css). */
 export const sheet = matchMedia('(max-width: 760px)');
 
+/** The widest a panel docked on the right may be (narrower when the button bar needs the room). */
+export const PANEL_MAX = 520;
+
 /**
  * The width the button bar needs beside a docked panel: the left column (the
- * weather pad and the status line) and the buttons beside it in `rows` rows (the
- * album's bar wraps its buttons, Today's flake's keeps them on one), so a wide
- * panel never squeezes the buttons up against the pad or under it.
+ * weather pad and the status line) and the buttons beside it. `wrap`: the buttons
+ * may wrap into two rows (the album's bar); otherwise they keep to one (Today's
+ * flake's). Either way a wide panel
+ * never pushes the buttons under the pad, which would lift the pad up.
  */
-export function hudNeed(rows = 1): number {
+export function hudNeed(wrap = false): number {
   const hud = document.querySelector<HTMLElement>('#hud');
   if (!hud) return 0;
   const left = hud.querySelector<HTMLElement>('#left');
-  const buttons = [...(hud.querySelector('#controls')?.children ?? [])]
-    .map((b) => (b as HTMLElement).offsetWidth)
-    .filter((w) => w > 0);
-  const gap = 10;
-  const row = buttons.reduce((sum, w) => sum + w + gap, 0);
-  const controls = Math.max(0, ...buttons, Math.ceil(row / rows));
+  const shown = [...(hud.querySelector('#controls')?.children ?? [])].filter((b) => (b as HTMLElement).offsetWidth > 0) as HTMLElement[];
+  if (!shown.length) return 0;
+  const widths = shown.map((b) => b.offsetWidth);
+  const gap = 8; // #controls' gap, in both directions
+  const one = widths.reduce((sum, w) => sum + w, 0) + gap * (widths.length - 1);
+  const rows = wrap ? 2 : 1;
+  // The narrowest width that packs the buttons, in order as the browser wraps them, into `rows` rows.
+  const packs = (w: number) => {
+    let n = 1;
+    let x = -gap;
+    for (const b of widths) {
+      if (x + gap + b > w && x > 0) {
+        n++;
+        x = b;
+      } else x += gap + b;
+    }
+    return n <= rows;
+  };
+  let controls = Math.max(...widths);
+  while (controls < one && !packs(controls)) controls += 4;
   const pad = 28 + 12 + 8; // the HUD's side padding, its column gap, the gap to the panel
-  return (left?.offsetWidth ?? 0) + controls + pad;
+  return (left?.offsetWidth ?? 0) + Math.min(controls, one) + 2 + pad;
 }
 
 export interface PanelSize {
@@ -127,7 +145,7 @@ export function dockedGrip(panel: HTMLElement, key: string) {
     key,
     className: 'p-grip',
     limits: () => ({
-      w: [300, Math.max(300, Math.min(640, innerWidth - hudNeed()))],
+      w: [300, Math.max(300, Math.min(PANEL_MAX, innerWidth - hudNeed()))],
       h: [160, Math.max(160, bottomEdge() - 0.22 * innerHeight)],
     }),
     apply: ({ w, h }) => {

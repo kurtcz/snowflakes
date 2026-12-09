@@ -6,7 +6,7 @@
 
 import { S_FULL, T_RANGE, recipeFromSeed, seedFromString, waterSaturation, type WeatherPoint } from './params';
 import { DOTS, decodePath, dequantize, padPath } from './steer';
-import { hudNeed, panelGrip } from './grip';
+import { hudNeed, PANEL_MAX, panelGrip } from './grip';
 
 const KEY = 'snowflakes.journal.v1';
 /** The size the player dragged the album to: its width beside the flake, its height as a sheet. */
@@ -104,7 +104,7 @@ export class Journal {
     const { grip, reapply } = panelGrip({
       panel: this.panel,
       key: SIZE_KEY,
-      limits: () => ({ w: [260, Math.max(260, Math.min(760, innerWidth - hudNeed(2)))], h: [140, Math.max(140, innerHeight - 90)] }),
+      limits: () => ({ w: [260, Math.max(260, Math.min(PANEL_MAX, innerWidth - hudNeed(true)))], h: [140, Math.max(140, innerHeight - 90)] }),
       apply: ({ w, h }) => {
         document.body.style.setProperty('--album-w', `${w ?? 356}px`);
         if (h) this.panel.style.setProperty('--album-h', `${h}px`);
