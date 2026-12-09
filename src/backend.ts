@@ -94,8 +94,21 @@ export interface Backend {
   drop(s: Snapshot): void;
   /** Render off-screen at high resolution and encode a PNG. */
   exportPNG(v: ViewParams, longSide?: number): Promise<Blob>;
+  /**
+   * An off-screen target with the screen's aspect ratio (sides a multiple of
+   * `align`), for drawing many frames of the current crystal (video export).
+   */
+  offscreen(longSide: number, align?: number): OffscreenRenderer;
   /** Called if the GPU context is lost. */
   onLost?: (reason: string) => void;
+}
+
+/** Draws the current crystal off screen; render() resolves with top-down RGBA rows. */
+export interface OffscreenRenderer {
+  readonly width: number;
+  readonly height: number;
+  render(v: ViewParams): Promise<Uint8ClampedArray<ArrayBuffer>>;
+  dispose(): void;
 }
 
 export const STAGE_BLEND = 0.06; // radius fraction over which stages blend
@@ -163,12 +176,13 @@ export function postUniforms(width: number, height: number, v: ViewParams): Floa
   ]);
 }
 
-/** Export size with the screen's aspect ratio and the given long side. */
-export function exportSize(aspect: number, longSide: number, maxDim: number) {
-  const long = Math.min(longSide, maxDim);
+/** Export size with the screen's aspect ratio and the given long side (sides a multiple of `align`). */
+export function exportSize(aspect: number, longSide: number, maxDim: number, align = 1) {
+  const long = Math.floor(Math.min(longSide, maxDim) / align) * align;
+  const fit = (x: number) => Math.max(align, Math.round(x / align) * align);
   return {
-    width: Math.round(aspect >= 1 ? long : long * aspect),
-    height: Math.round(aspect >= 1 ? long / aspect : long),
+    width: aspect >= 1 ? long : fit(long * aspect),
+    height: aspect >= 1 ? fit(long / aspect) : long,
   };
 }
 

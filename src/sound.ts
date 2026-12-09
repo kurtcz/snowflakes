@@ -16,10 +16,40 @@ const STORAGE = 'snowflakes.sound';
 
 const midiHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
+/** Where voices play: the live speakers, or an offline render for a video. */
+interface Graph {
+  ctx: BaseAudioContext;
+  out: GainNode;
+  wet: GainNode;
+}
+
+/** The mixer: a gentle compressor, and a cold, long room (noise with an exponential tail). */
+function buildGraph(ctx: BaseAudioContext, gain: number): Graph {
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -18;
+  comp.ratio.value = 4;
+  comp.connect(ctx.destination);
+  const out = ctx.createGain();
+  out.gain.value = gain;
+  out.connect(comp);
+  const verb = ctx.createConvolver();
+  const len = Math.floor(ctx.sampleRate * 3.2);
+  const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  const rand = mulberry32(0x5eed);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (rand() * 2 - 1) * Math.exp((-i / len) * 7);
+  }
+  verb.buffer = ir;
+  const wet = ctx.createGain();
+  wet.gain.value = 0.45;
+  wet.connect(verb).connect(out);
+  return { ctx, out, wet };
+}
+
 export class FlakeSound {
   private ctx: AudioContext | null = null;
-  private out: GainNode | null = null;
-  private wet: GainNode | null = null;
+  private graph: Graph | null = null;
   private on = localStorage.getItem(STORAGE) === '1';
   private gust: { low: BiquadFilterNode; high: BiquadFilterNode; lowGain: GainNode; highGain: GainNode; pan: StereoPannerNode } | null = null;
   private bucket = 0; // buckets of the shown radius already played
@@ -77,10 +107,10 @@ export class FlakeSound {
     this.on = on;
     localStorage.setItem(STORAGE, on ? '1' : '0');
     if (on) this.ensure();
-    if (this.out && this.ctx) {
+    if (this.graph && this.ctx) {
       const t = this.ctx.currentTime;
-      this.out.gain.cancelScheduledValues(t);
-      this.out.gain.setTargetAtTime(on ? 0.5 : 0, t, 0.08);
+      this.graph.out.gain.cancelScheduledValues(t);
+      this.graph.out.gain.setTargetAtTime(on ? 0.5 : 0, t, 0.08);
     }
     this.changed();
   }
@@ -100,11 +130,23 @@ export class FlakeSound {
    * and a chime for each ring crossed. `weather(f)` gives the air at f.
    */
   update(f: number, rings: number[], weather: (f: number) => WeatherPoint, done: boolean) {
+    const ctx = this.live();
+    this.advance(f, rings, weather, done, ctx && this.graph, ctx ? ctx.currentTime + 0.02 : 0);
+  }
+
+  /** Moves the shown radius to f, playing what it passed into g (if any) from time `now`. */
+  private advance(
+    f: number,
+    rings: number[],
+    weather: (f: number) => WeatherPoint,
+    done: boolean,
+    g: Graph | null,
+    now: number,
+  ) {
     const target = Math.min(BUCKETS, Math.floor(Math.min(1, f) * BUCKETS + 1e-6));
     const from = this.shownF;
     this.shownF = f;
     if (target === this.bucket && done === this.finished) return;
-    const ctx = this.live();
     const step = target > this.bucket ? 1 : -1;
     // Buckets passed this frame, oldest first; a big jump (a fast scrub) keeps the last few.
     const passed: number[] = [];
@@ -113,13 +155,47 @@ export class FlakeSound {
     const chimes = rings.filter((r) => (r > from && r <= f) || (r <= from && r > f));
     const wasDone = this.finished;
     this.finished = done;
-    if (!ctx) return;
-    const now = ctx.currentTime + 0.02;
+    if (!g) return;
     const play = passed.slice(-4);
     const gap = Math.min(0.09, 0.3 / play.length);
-    play.forEach((b, i) => this.note(b, weather, now + i * gap));
-    chimes.forEach((_, i) => this.chime(now + 0.05 + i * 0.3));
-    if (done && !wasDone && step >= 0) this.chord(now + play.length * gap + 0.25);
+    play.forEach((b, i) => this.note(g, b, weather, now + i * gap));
+    chimes.forEach((_, i) => this.chime(g, now + 0.05 + i * 0.3));
+    if (done && !wasDone && step >= 0) this.chord(g, now + play.length * gap + 0.25);
+  }
+
+  /**
+   * The flake's piece for a video, rendered offline (whether or not sound is on):
+   * at(t) gives the radius fraction shown t seconds in and whether it is finished.
+   * Fades out over the last half second.
+   */
+  async render(
+    seconds: number,
+    at: (t: number) => { f: number; done: boolean },
+    rings: number[],
+    weather: (f: number) => WeatherPoint,
+    sampleRate = 48000,
+  ): Promise<AudioBuffer | null> {
+    const Ctx = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+    if (!Ctx) return null;
+    const ctx = new Ctx(2, Math.ceil(seconds * sampleRate), sampleRate);
+    const g = buildGraph(ctx, 0.5);
+    g.out.gain.setValueAtTime(0.5, Math.max(0, seconds - 0.5));
+    g.out.gain.linearRampToValueAtTime(0, seconds);
+    const saved = { bucket: this.bucket, shownF: this.shownF, finished: this.finished };
+    this.bucket = 0;
+    this.shownF = 0;
+    this.finished = false;
+    try {
+      const fps = 30;
+      for (let i = 0; i <= seconds * fps; i++) {
+        const t = i / fps;
+        const { f, done } = at(t);
+        this.advance(f, rings, weather, done, g, t + 0.02);
+      }
+    } finally {
+      Object.assign(this, saved);
+    }
+    return ctx.startRendering();
   }
 
   private ensure() {
@@ -127,30 +203,9 @@ export class FlakeSound {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
       const ctx = new Ctx();
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -18;
-      comp.ratio.value = 4;
-      comp.connect(ctx.destination);
-      const out = ctx.createGain();
-      out.gain.value = this.on ? 0.5 : 0;
-      out.connect(comp);
-      // A cold, long room: noise with an exponential tail.
-      const verb = ctx.createConvolver();
-      const len = Math.floor(ctx.sampleRate * 3.2);
-      const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-      const rand = mulberry32(0x5eed);
-      for (let ch = 0; ch < 2; ch++) {
-        const d = ir.getChannelData(ch);
-        for (let i = 0; i < len; i++) d[i] = (rand() * 2 - 1) * Math.exp((-i / len) * 7);
-      }
-      verb.buffer = ir;
-      const wet = ctx.createGain();
-      wet.gain.value = 0.45;
-      wet.connect(verb).connect(out);
+      this.graph = buildGraph(ctx, this.on ? 0.5 : 0);
       ctx.onstatechange = () => this.changed();
       this.ctx = ctx;
-      this.out = out;
-      this.wet = wet;
     }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); // refused without a gesture
   }
@@ -160,8 +215,8 @@ export class FlakeSound {
   }
 
   /** One voice: a few partials with exponential decays, dry and into the room. */
-  private voice(hz: number, at: number, opts: { gain: number; decay: number; partials: [number, number][]; pan: number }) {
-    const ctx = this.ctx!;
+  private voice(g: Graph, hz: number, at: number, opts: { gain: number; decay: number; partials: [number, number][]; pan: number }) {
+    const ctx = g.ctx;
     const env = ctx.createGain();
     env.gain.setValueAtTime(0, at);
     env.gain.linearRampToValueAtTime(opts.gain, at + 0.004);
@@ -169,18 +224,18 @@ export class FlakeSound {
     const pan = ctx.createStereoPanner();
     pan.pan.value = opts.pan;
     env.connect(pan);
-    pan.connect(this.out!);
-    pan.connect(this.wet!);
+    pan.connect(g.out);
+    pan.connect(g.wet);
     for (const [ratio, amp] of opts.partials) {
       const f = hz * ratio;
       if (f > 16000) continue;
       const osc = ctx.createOscillator();
       osc.frequency.value = f;
-      const g = ctx.createGain();
+      const partial = ctx.createGain();
       // Higher partials die away sooner, as in a struck bar.
-      g.gain.setValueAtTime(amp, at);
-      g.gain.exponentialRampToValueAtTime(0.0001, at + opts.decay / Math.sqrt(ratio));
-      osc.connect(g).connect(env);
+      partial.gain.setValueAtTime(amp, at);
+      partial.gain.exponentialRampToValueAtTime(0.0001, at + opts.decay / Math.sqrt(ratio));
+      osc.connect(partial).connect(env);
       osc.start(at);
       osc.stop(at + opts.decay + 0.05);
     }
@@ -211,7 +266,7 @@ export class FlakeSound {
     return d;
   }
 
-  private note(b: number, weather: (f: number) => WeatherPoint, at: number) {
+  private note(g: Graph, b: number, weather: (f: number) => WeatherPoint, at: number) {
     const w = weather((b + 0.5) / BUCKETS);
     const rand = mulberry32((this.seed ^ Math.imul(b + 1, 0x9e3779b1)) >>> 0);
     const s = Math.min(1, Math.max(0, w.s));
@@ -226,9 +281,9 @@ export class FlakeSound {
       [5.4, 0.25 * s * s],
       [8.93, 0.12 * s * s * s],
     ];
-    this.voice(hz, at, { gain: 0.16, decay: 1.2 + (1 - s) * 1.8, partials, pan });
+    this.voice(g, hz, at, { gain: 0.16, decay: 1.2 + (1 - s) * 1.8, partials, pan });
     if (s > 0.7 && rand() < (s - 0.7) * 2.5) {
-      this.voice(hz * 2, at + 0.06, { gain: 0.05, decay: 0.6, partials: [[1, 1], [2.76, 0.3]], pan: -pan });
+      this.voice(g, hz * 2, at + 0.06, { gain: 0.05, decay: 0.6, partials: [[1, 1], [2.76, 0.3]], pan: -pan });
     }
   }
 
@@ -275,7 +330,7 @@ export class FlakeSound {
       const pan = ctx.createStereoPanner();
       src.connect(low).connect(lowGain).connect(pan);
       src.connect(high).connect(highGain).connect(pan);
-      pan.connect(this.out!);
+      pan.connect(this.graph!.out);
       src.start();
       this.gust = { low, high, lowGain, highGain, pan };
     }
@@ -292,15 +347,15 @@ export class FlakeSound {
     g.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, w.pan)) * 0.6, t, 0.15);
   }
 
-  private chime(at: number) {
+  private chime(g: Graph, at: number) {
     const hz = midiHz(this.root - 12);
-    this.voice(hz, at, { gain: 0.22, decay: 5, partials: [[1, 1], [2.0, 0.35], [3.01, 0.2], [4.17, 0.12]], pan: 0 });
+    this.voice(g, hz, at, { gain: 0.22, decay: 5, partials: [[1, 1], [2.0, 0.35], [3.01, 0.2], [4.17, 0.12]], pan: 0 });
   }
 
-  private chord(at: number) {
+  private chord(g: Graph, at: number) {
     // Root, fifth below, octave and the scale's third: an open, unresolved close.
     for (const [i, semis] of [-12, -5, 0, 4].entries()) {
-      this.voice(midiHz(this.root + semis), at + i * 0.12, {
+      this.voice(g, midiHz(this.root + semis), at + i * 0.12, {
         gain: 0.1,
         decay: 6,
         partials: [[1, 1], [2, 0.2], [3, 0.08]],

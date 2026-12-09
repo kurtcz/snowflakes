@@ -3,7 +3,7 @@ import type { Backend, GrowthLimits, Snapshot, Stats, ViewParams } from './backe
 import { createWebGPU } from './webgpu';
 import { createWebGL2 } from './webgl';
 import { WeatherHud } from './hud';
-import { initPlatform, mobile, native, nativeShare, savePNG } from './platform';
+import { initPlatform, mobile, native, nativeShare, saveFile } from './platform';
 import {
   DETAILS,
   REFERENCE_N,
@@ -52,6 +52,8 @@ import { initGlobe } from './globe';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
 import { LIGHTS, loadLight, saveLight } from './light';
+import { closeMenus, dropdown } from './menu';
+import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -283,22 +285,26 @@ async function main() {
     void engine.readState().then((st) => {
       reaching = false;
       if (of !== lineage) return;
-      const n = engine.n;
-      const c = n >> 1;
-      const first = new Float32Array(stopRadius + 2).fill(Infinity);
-      for (let y = 0; y < n; y++)
-        for (let x = 0; x < n; x++) {
-          const a = st[(y * n + x) * 4];
-          if (a <= 0) continue;
-          const dq = x - c;
-          const dr = y - c;
-          const d = Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
-          if (d < first.length && a < first[d]) first[d] = a;
-        }
-      for (let r = first.length - 2; r >= 0; r--) first[r] = Math.min(first[r], first[r + 1]);
-      reach = first;
+      reach = reachFrom(st, stopRadius);
       if (until > 0) scrub();
     });
+  };
+  // For each hex radius up to maxR + 1, the first step a cell attached at or beyond it.
+  const reachFrom = (st: Float32Array, maxR: number) => {
+    const n = engine.n;
+    const c = n >> 1;
+    const first = new Float32Array(maxR + 2).fill(Infinity);
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        const a = st[(y * n + x) * 4];
+        if (a <= 0) continue;
+        const dq = x - c;
+        const dr = y - c;
+        const d = Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
+        if (d < first.length && a < first[d]) first[d] = a;
+      }
+    for (let r = first.length - 2; r >= 0; r--) first[r] = Math.min(first[r], first[r + 1]);
+    return first;
   };
   function setUntil(step: number, r = 0) {
     until = step;
@@ -502,7 +508,7 @@ async function main() {
     syncAuto();
     if (auto && steering) setSteering(false);
   };
-  // Detail: Auto → Low → Medium → High → Max → Auto. Regrows this flake at the new size.
+  // Detail: a menu of Auto, Low, Medium, High, Max. Regrows this flake at the new size.
   const detailBtn = document.querySelector<HTMLButtonElement>('#detail')!;
   const syncDetail = () => {
     const n = newFlakeN();
@@ -510,10 +516,9 @@ async function main() {
     detailBtn.title = `Lattice ${n}×${n}${setting === 'auto' ? ' (measured for this GPU)' : ''}; finer is slower`;
   };
   syncDetail();
-  detailBtn.onclick = async (e) => {
-    e.stopPropagation();
-    const order: DetailSetting[] = ['auto', ...DETAILS.map((d) => d.n)];
-    setting = order[(order.indexOf(setting) + 1) % order.length];
+  const setDetail = async (to: DetailSetting) => {
+    if (to === setting && to !== 'auto') return;
+    setting = to;
     saveSetting(setting);
     if (setting === 'auto') {
       paused = true;
@@ -523,11 +528,27 @@ async function main() {
       paused = false;
     }
     syncDetail();
+    if (newFlakeN() === engine.n) return; // same lattice: nothing to regrow
     pending = { seed: recipe.seed, n: newFlakeN() };
     if (paused || phase === 'fadeOut') return;
     next();
   };
-  // Light: Photo → Dark field → Rheinberg → Frosted. Only the shading changes.
+  dropdown(detailBtn, () => [
+    {
+      label: 'Auto',
+      hint: autoN ? `${detailName(autoN)}, ${autoN}²` : undefined,
+      title: 'Measured for this GPU (choosing it measures again)',
+      checked: setting === 'auto',
+      select: () => void setDetail('auto'),
+    },
+    ...DETAILS.map((d) => ({
+      label: d.name,
+      hint: `${d.n}²`,
+      checked: setting === d.n,
+      select: () => void setDetail(d.n),
+    })),
+  ]);
+  // Light: Photo, Dark field, Rheinberg or Frosted (L steps through them). Only the shading changes.
   const lightBtn = document.querySelector<HTMLButtonElement>('#light')!;
   const syncLight = () => {
     lightBtn.textContent = `Light: ${LIGHTS[light].label}`;
@@ -535,15 +556,18 @@ async function main() {
     document.body.classList.toggle('bright', LIGHTS[light].key === 'frost');
   };
   syncLight();
-  const cycleLight = () => {
-    light = (light + 1) % LIGHTS.length;
+  const setLight = (i: number) => {
+    light = i;
     saveLight(light);
     syncLight();
   };
-  lightBtn.onclick = (e) => {
-    e.stopPropagation();
-    cycleLight();
+  const cycleLight = () => {
+    closeMenus();
+    setLight((light + 1) % LIGHTS.length);
   };
+  dropdown(lightBtn, () =>
+    LIGHTS.map((l, i) => ({ label: l.label, title: l.title, checked: i === light, select: () => setLight(i) })),
+  );
   window.addEventListener('keydown', (e) => {
     if (e.key === 'l' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) cycleLight();
   });
@@ -599,24 +623,171 @@ async function main() {
     rime,
   });
 
+  // Save: a menu of the still (PNG) and a video of the growth at a chosen length.
   const saveBtn = document.querySelector<HTMLButtonElement>('#save')!;
-  saveBtn.onclick = async (e) => {
-    e.stopPropagation();
+  const exportName = (ext: string) => `snowflake-${flakeId().replace('/', '-')}${ext}`;
+  const exportFailed = (err: unknown) => {
+    if (native && mobile) toast((err as Error).message);
+    else fail(`Export failed: ${err}`);
+  };
+  const saveImage = async () => {
+    if (exporting) return;
     saveBtn.disabled = true;
     try {
       const blob = await engine.exportPNG({ ...view(), fade: 1 });
-      const done = await savePNG(blob, `snowflake-${flakeId().replace('/', '-')}.png`);
+      const done = await saveFile(blob, exportName('.png'));
       if (done) toast(done);
     } catch (err) {
-      if (native && mobile) toast((err as Error).message);
-      else fail(`Export failed: ${err}`);
+      exportFailed(err);
     } finally {
       saveBtn.disabled = false;
     }
   };
+
+  // Video: the whole loop stops while frames are drawn off screen (the GPU and the
+  // lattice are shared); a flake still growing is recorded once it has finished.
+  const VIDEO_KEY = 'snowflakes.video';
+  let videoSeconds: number = VIDEO_DURATIONS[1];
+  try {
+    const saved = Number(localStorage.getItem(VIDEO_KEY));
+    if ((VIDEO_DURATIONS as readonly number[]).includes(saved)) videoSeconds = saved;
+  } catch {
+    // Private mode: the default length.
+  }
+  let exporting = false;
+  let videoJob: AbortController | null = null;
+  // A video whose save needs a fresh tap (a share sheet after a long export, iOS).
+  let readyVideo: { blob: Blob; name: string } | null = null;
+  const syncSave = (progress?: string) => {
+    saveBtn.textContent = progress ?? (readyVideo ? 'Save: video ready' : 'Save');
+    saveBtn.title = videoJob ? 'Recording the growth video: open to stop' : 'Save a high-resolution PNG (S) or a video of the growth (V)';
+  };
+  syncSave();
+  const keepVideo = async (blob: Blob, name: string) => {
+    try {
+      const done = await saveFile(blob, name);
+      readyVideo = null;
+      if (done) toast(done);
+    } catch (err) {
+      // Share sheets need a recent tap, and the export took a while: ask for one.
+      if ((err as DOMException).name === 'NotAllowedError') {
+        readyVideo = { blob, name };
+        toast('Video ready: tap Save to keep it');
+      } else exportFailed(err);
+    }
+    syncSave();
+  };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const saveVideo = async (seconds: number) => {
+    if (videoJob || exporting) return;
+    if (!videoSupported()) {
+      toast('This browser cannot record video (needs WebCodecs)');
+      return;
+    }
+    videoSeconds = seconds;
+    try {
+      localStorage.setItem(VIDEO_KEY, String(seconds));
+    } catch {
+      // Private mode.
+    }
+    const job = (videoJob = new AbortController());
+    const of = lineage;
+    const name = exportName('.mp4');
+    syncSave();
+    try {
+      // Wait for this flake to finish; a new flake (or a branch) cancels.
+      if (!engine.latestStats.done) toast('Recording starts when the flake has finished growing');
+      while (!engine.latestStats.done || phase === 'fadeIn') {
+        syncSave('Video: waiting…');
+        await sleep(100);
+        if (job.signal.aborted || of !== lineage || phase === 'fadeOut') throw new DOMException('cancelled', 'AbortError');
+      }
+      exporting = true;
+      syncSave('Video 0%');
+      await new Promise((r) => requestAnimationFrame(r)); // let the label show
+      const stats = engine.latestStats;
+      const finalR = Math.max(2, stats.radius);
+      const first = reachFrom(await engine.readState(), finalR);
+      const base = { ...view(), until: 0, fade: 1 };
+      const allRings = stats.rings.filter((s) => s > 0);
+      const t0 = time;
+      // Radius grows evenly, then the finished flake holds for a moment.
+      const hold = Math.min(1.5, seconds * 0.15);
+      const stepAt = (r: number) => {
+        const r0 = Math.min(finalR, Math.floor(r));
+        const s0 = first[r0];
+        const s1 = first[Math.min(finalR, r0 + 1)];
+        return Number.isFinite(s1) ? s0 + (s1 - s0) * (r - r0) : s0;
+      };
+      // The flake's piece, played along: the radius shown at each moment of the video.
+      const shownR = (t: number) => 1 + Math.min(1, t / (seconds - hold)) * (finalR - 1);
+      const audio = await sound
+        .render(
+          seconds,
+          (t) => ({ f: shownR(t) / stopRadius, done: t >= seconds - hold }),
+          steer ? steerRings(steer.codes) : recipe.look.ringsAt,
+          weatherAt,
+        )
+        .catch(() => null); // a silent video rather than none
+      const renderer = engine.offscreen(VIDEO_LONG_SIDE, 16);
+      try {
+        const blob = await encodeVideo({
+          renderer,
+          seconds,
+          signal: job.signal,
+          audio,
+          onProgress: (f) => syncSave(`Video ${Math.floor(f * 100)}%`),
+          frameView: (i, count) => {
+            const t = (i / (count - 1)) * seconds;
+            const g = Math.min(1, t / (seconds - hold));
+            const fview = { ...base, time: (t0 + t) % 10 };
+            if (g >= 1) return { ...fview, rings: allRings };
+            const step = stepAt(1 + g * (finalR - 1));
+            const until = Number.isFinite(step) ? Math.max(1, step) : 0;
+            return { ...fview, until, rings: until ? allRings.filter((s) => s <= until) : allRings };
+          },
+        });
+        exporting = false;
+        await keepVideo(blob, name);
+      } finally {
+        renderer.dispose();
+      }
+    } catch (err) {
+      if ((err as DOMException).name === 'AbortError') toast('Video stopped');
+      else exportFailed(err);
+    } finally {
+      exporting = false;
+      videoJob = null;
+      phaseStart = performance.now(); // Auto shows the flake its full hold again
+      syncSave();
+    }
+  };
+  dropdown(saveBtn, () =>
+    videoJob
+      ? [{ label: 'Stop the video', select: () => videoJob?.abort() }]
+      : [
+          ...(readyVideo
+            ? [{ label: 'Keep the video', hint: 'ready', select: () => readyVideo && void keepVideo(readyVideo.blob, readyVideo.name) }]
+            : []),
+          { label: 'Image', hint: 'PNG · S', title: 'High-resolution still, 4096 px on the long side', select: () => void saveImage() },
+          { heading: videoSupported() ? 'Video of the growth (MP4)' : 'Video: not supported in this browser' },
+          ...VIDEO_DURATIONS.map((d) => ({
+            label: `${d} seconds`,
+            hint: d === videoSeconds ? 'V' : undefined,
+            title: `${VIDEO_LONG_SIDE} px, ${d} s: the flake grows from a seed crystal, then holds`,
+            disabled: !videoSupported(),
+            select: () => void saveVideo(d),
+          })),
+        ],
+  );
   window.addEventListener('keydown', (e) => {
     if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // the map and the globe save their own pictures
-    if (e.key === 's' && !(e.target instanceof HTMLInputElement)) saveBtn.click();
+    if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
+    if (e.key === 's') void saveImage();
+    else if (e.key === 'v') {
+      if (videoJob) videoJob.abort();
+      else void saveVideo(videoSeconds);
+    }
   });
 
   const toastEl = document.querySelector<HTMLDivElement>('#toast')!;
@@ -745,7 +916,7 @@ async function main() {
     photo: (side) => squarePicture(side),
     link: shareLink,
     async save(blob, name) {
-      const done = await savePNG(blob, name);
+      const done = await saveFile(blob, name);
       if (done) toast(done);
     },
     // Only where the card can go to a share sheet as a file, and Save does something
@@ -935,7 +1106,7 @@ async function main() {
         },
         link: () => `${location.pathname}#${flakeId()}`,
         async save(blob, name) {
-          const done = await savePNG(blob, name);
+          const done = await saveFile(blob, name);
           if (done) toast(done);
         },
       };
@@ -964,7 +1135,7 @@ async function main() {
         },
         link: (seed, n) => `${location.pathname}#${seedToString(seed)}/${n}`,
         async save(blob, name) {
-          const done = await savePNG(blob, name);
+          const done = await saveFile(blob, name);
           if (done) toast(done);
         },
       },
@@ -1039,7 +1210,7 @@ async function main() {
   let fpsStart = performance.now();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
-    if (paused) return;
+    if (paused || exporting) return;
     if (inFlight >= MAX_IN_FLIGHT) {
       skipped++;
       return;

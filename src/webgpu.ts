@@ -14,6 +14,7 @@ import {
   recipeUniforms,
   shadeUniforms,
   type Backend,
+  type OffscreenRenderer,
   type Snapshot,
   STEER_MAX,
   type GrowthLimits,
@@ -461,10 +462,18 @@ export class WebGPUBackend implements Backend {
 
   /** Render the current crystal off-screen at high resolution and encode a PNG. */
   async exportPNG(v: ViewParams, longSide = 4096): Promise<Blob> {
+    const r = this.offscreen(longSide);
+    try {
+      return await pixelsToPNG(await r.render(v), r.width, r.height);
+    } finally {
+      r.dispose();
+    }
+  }
+
+  offscreen(longSide: number, align = 1): OffscreenRenderer {
     const canvas = this.context.canvas as HTMLCanvasElement;
     const aspect = canvas.width / Math.max(1, canvas.height);
-    const { width, height } = exportSize(aspect, longSide, this.device.limits.maxTextureDimension2D);
-
+    const { width, height } = exportSize(aspect, longSide, this.device.limits.maxTextureDimension2D, align);
     const scene = this.makeScene(width, height);
     const format: GPUTextureFormat = 'rgba8unorm';
     const out = this.device.createTexture({
@@ -477,23 +486,29 @@ export class WebGPUBackend implements Backend {
       size: bytesPerRow * height,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
-
-    const enc = this.device.createCommandEncoder();
-    this.encodeFrame(enc, v, scene, { view: out.createView(), width, height, format });
-    enc.copyTextureToBuffer({ texture: out }, { buffer: buf, bytesPerRow }, [width, height]);
-    this.device.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const src = new Uint8Array(buf.getMappedRange());
-    const pixels = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-      pixels.set(src.subarray(y * bytesPerRow, y * bytesPerRow + width * 4), y * width * 4);
-    }
-    buf.unmap();
-    buf.destroy();
-    out.destroy();
-    scene.tex.destroy();
-
-    return pixelsToPNG(pixels, width, height);
+    return {
+      width,
+      height,
+      render: async (v) => {
+        const enc = this.device.createCommandEncoder();
+        this.encodeFrame(enc, v, scene, { view: out.createView(), width, height, format });
+        enc.copyTextureToBuffer({ texture: out }, { buffer: buf, bytesPerRow }, [width, height]);
+        this.device.queue.submit([enc.finish()]);
+        await buf.mapAsync(GPUMapMode.READ);
+        const src = new Uint8Array(buf.getMappedRange());
+        const pixels = new Uint8ClampedArray(width * height * 4);
+        for (let y = 0; y < height; y++) {
+          pixels.set(src.subarray(y * bytesPerRow, y * bytesPerRow + width * 4), y * width * 4);
+        }
+        buf.unmap();
+        return pixels;
+      },
+      dispose: () => {
+        buf.destroy();
+        out.destroy();
+        scene.tex.destroy();
+      },
+    };
   }
 
   async snapshot(): Promise<Snapshot> {

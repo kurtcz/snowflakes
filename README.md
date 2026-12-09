@@ -39,12 +39,19 @@ service worker is only registered in production builds; `npm run preview`
 serves the build locally.
 
 Space / click / **New**: next flake · **Auto**: cycle automatically ·
-S / **Save**: high-resolution PNG (4096 px long side) · **Share**: the system
+**Save** (a menu): S, a high-resolution PNG (4096 px long side); V, a video
+of the flake growing (MP4, 1920 px long side, 30 fps; 5, 10, 20 or 30 s, the
+last length chosen is remembered). The video is drawn off screen from the
+finished crystal, whose cells keep the step they froze at, so it is smooth
+whatever the GPU; a flake still growing is recorded once it finishes. It
+carries the flake's own music (AAC, or Opus where AAC can't be encoded),
+rendered offline whether or not Sound is on. Needs
+WebCodecs (Chrome/Edge, Safari 16.4+, Firefox 130+) · **Share**: the system
 share sheet (with a PNG where supported), otherwise copies the link ·
 ← / → / **Back** or browser Back/Forward: walk through the flakes grown so far ·
-**Detail**: lattice size, Auto → Low (384) → Medium (512) → High (768) → Max
+**Detail** (a menu): lattice size, Auto, Low (384), Medium (512), High (768) or Max
 (1024); regrows the current flake at the new size ·
-L / **Light**: how the flake is lit, Photo (the seed's own light) → Dark field
+L / **Light** (a menu; L steps through it): how the flake is lit, Photo (the seed's own light) → Dark field
 (bright ice on black) → Rheinberg (a coloured stop behind, a coloured ring
 light round it) → Frosted (lit through ground glass). A setting, remembered,
 not part of the flake.

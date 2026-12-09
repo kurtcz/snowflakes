@@ -59,26 +59,28 @@ export async function initPlatform(): Promise<void> {
 }
 
 /**
- * Save a PNG where the user expects it: a download on the web, a save dialog in
- * the desktop app, the photo library on mobile. Returns a message to confirm it
- * with ('' for none), or null if the user cancelled.
+ * Save a PNG or MP4 where the user expects it: a download on the web, a save
+ * dialog in the desktop app, the photo library on mobile. Returns a message to
+ * confirm it with ('' for none), or null if the user cancelled.
  */
-export async function savePNG(blob: Blob, name: string): Promise<string | null> {
+export async function saveFile(blob: Blob, name: string): Promise<string | null> {
+  const video = name.endsWith('.mp4');
   if (bridge) {
     await writeExport(blob, name);
     check(bridge.save(name));
-    return 'Saved to Pictures';
+    return video ? 'Saved to Movies' : 'Saved to Pictures';
   }
   if (native && !mobile) {
     const [{ save }, { writeFile }] = await Promise.all([import('@tauri-apps/plugin-dialog'), import('@tauri-apps/plugin-fs')]);
-    const path = await save({ defaultPath: name, filters: [{ name: 'PNG image', extensions: ['png'] }] });
+    const filter = video ? { name: 'MP4 video', extensions: ['mp4'] } : { name: 'PNG image', extensions: ['png'] };
+    const path = await save({ defaultPath: name, filters: [filter] });
     if (!path) return null;
     await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
     return 'Saved';
   }
   if (native && mobile) {
-    // A download link does nothing in WKWebView; its share sheet has "Save Image".
-    const file = new File([blob], name, { type: 'image/png' });
+    // A download link does nothing in WKWebView; its share sheet has "Save Image" / "Save Video".
+    const file = new File([blob], name, { type: blob.type || (video ? 'video/mp4' : 'image/png') });
     if (!navigator.canShare?.({ files: [file] })) throw new Error('Saving is not available here');
     try {
       await navigator.share({ files: [file] });
@@ -92,6 +94,6 @@ export async function savePNG(blob: Blob, name: string): Promise<string | null> 
   a.href = URL.createObjectURL(blob);
   a.download = name;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   return '';
 }

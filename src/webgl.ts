@@ -20,6 +20,7 @@ import {
   recipeUniforms,
   shadeUniforms,
   type Backend,
+  type OffscreenRenderer,
   type GrowthLimits,
   type RecipeUniforms,
   type SteerState,
@@ -488,30 +489,44 @@ export class WebGL2Backend implements Backend {
   }
 
   async exportPNG(v: ViewParams, longSide = 4096): Promise<Blob> {
+    const r = this.offscreen(longSide);
+    try {
+      return await pixelsToPNG(await r.render(v), r.width, r.height);
+    } finally {
+      r.dispose();
+    }
+  }
+
+  offscreen(longSide: number, align = 1): OffscreenRenderer {
     const { gl } = this;
     const canvas = gl.canvas as HTMLCanvasElement;
     const maxDim = Math.min(
       gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
       ...(gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array),
     );
-    const { width, height } = exportSize(canvas.width / Math.max(1, canvas.height), longSide, maxDim);
+    const { width, height } = exportSize(canvas.width / Math.max(1, canvas.height), longSide, maxDim, align);
     const scene = this.target(width, height, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR);
     const out = this.target(width, height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
-    try {
-      this.renderTo(v, scene, out, width, height);
-      await this.finish();
-      const raw = new Uint8Array(width * height * 4);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fb);
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-      // GL rows run bottom-up.
-      const pixels = new Uint8ClampedArray(width * height * 4);
-      const row = width * 4;
-      for (let y = 0; y < height; y++) pixels.set(raw.subarray(y * row, y * row + row), (height - 1 - y) * row);
-      return pixelsToPNG(pixels, width, height);
-    } finally {
-      this.freeTarget(scene);
-      this.freeTarget(out);
-    }
+    const raw = new Uint8Array(width * height * 4);
+    return {
+      width,
+      height,
+      render: async (v) => {
+        this.renderTo(v, scene, out, width, height);
+        await this.finish();
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fb);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        // GL rows run bottom-up.
+        const pixels = new Uint8ClampedArray(width * height * 4);
+        const row = width * 4;
+        for (let y = 0; y < height; y++) pixels.set(raw.subarray(y * row, y * row + row), (height - 1 - y) * row);
+        return pixels;
+      },
+      dispose: () => {
+        this.freeTarget(scene);
+        this.freeTarget(out);
+      },
+    };
   }
 }

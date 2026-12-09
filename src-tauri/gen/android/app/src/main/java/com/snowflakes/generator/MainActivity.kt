@@ -24,7 +24,7 @@ class MainActivity : TauriActivity() {
 
   /**
    * Android's WebView has no Web Share API and ignores download links, so the page
-   * writes its PNG to the app cache (cacheDir/exports) and hands us the file name.
+   * writes its PNG or MP4 to the app cache (cacheDir/exports) and hands us the file name.
    */
   inner class Bridge {
     private fun exported(name: String): File {
@@ -34,21 +34,23 @@ class MainActivity : TauriActivity() {
       return file
     }
 
-    /** Copies the export into Pictures/Snowflakes. Returns "" or an error message. */
+    /** Copies the export into Pictures/Snowflakes (a PNG) or Movies/Snowflakes (an MP4). Returns "" or an error message. */
     @JavascriptInterface
     fun save(name: String): String = try {
       val file = exported(name)
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IllegalStateException("Saving needs Android 10 or newer")
+      val video = name.endsWith(".mp4")
+      val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
       val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, name)
-        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Snowflakes")
-        put(MediaStore.Images.Media.IS_PENDING, 1)
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else "image/png")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/Snowflakes")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
       }
-      val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        ?: throw IllegalStateException("Could not create the picture")
+      val uri = contentResolver.insert(collection, values)
+        ?: throw IllegalStateException(if (video) "Could not create the video" else "Could not create the picture")
       contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
-      contentResolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+      contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
       file.delete()
       ""
     } catch (e: Exception) {
