@@ -327,10 +327,6 @@ button[aria-pressed='true'] {
 #timeline.rewound + #when {
   opacity: 1;
 }
-/* Auto moves on once a flake is grown, so there is nothing to rewind. */
-#rewind.off {
-  display: none;
-}
 #branch {
   padding: 3px 10px;
   white-space: nowrap;
@@ -375,8 +371,8 @@ body.sky #rewind, body.fall #rewind {
   body.journal-open #info {
     position: fixed;
     top: max(14px, env(safe-area-inset-top));
-    right: 370px;
-    max-width: min(520px, calc(100vw - 890px));
+    right: calc(var(--panel-w, 356px) + 14px);
+    max-width: min(520px, calc(100vw - 534px - var(--panel-w, 356px)));
   }
   body.journal-open #info {
     right: calc(var(--album-w, 356px) + 14px);
@@ -641,7 +637,7 @@ body.puzzle #controls {
 body.puzzle #view,
 body.sky #view, body.fall #view,
 #compare {
-  width: calc(100vw - 356px);
+  width: calc(100vw - var(--panel-w, 356px));
 }
 body.puzzle #view {
   cursor: default;
@@ -665,7 +661,7 @@ body.puzzle #view {
   right: 0;
   bottom: 0;
   box-sizing: border-box;
-  width: 356px;
+  width: var(--panel-w, 356px);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -820,8 +816,10 @@ body.puzzle #view {
     top: auto;
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
-    top: 46vh;
-    bottom: max(8px, env(safe-area-inset-bottom));
+    top: var(--panel-top, 46vh);
+    padding-top: 18px; /* room for the handle */
+    /* Above the button bar, which stays (its own top padding is the gap). */
+    bottom: max(8px, calc(var(--hud-h, 0px) - 4px));
     width: auto;
     padding: 12px;
     border-radius: 14px;
@@ -833,7 +831,7 @@ body.puzzle #view {
   body.sky #view, body.fall #view,
   #compare {
     width: 100vw;
-    height: 45vh;
+    height: calc(var(--panel-top, 46vh) - 1vh);
   }
 }
 
@@ -934,6 +932,20 @@ body.puzzle #view {
     display: inline;
   }
 }
+/* Beside a docked panel (Today's flake, The Fall), however wide it is dragged: the
+   row stops at the panel and scrolls, as on a phone. */
+@media (min-width: 761px) {
+  body.sky #modes, body.fall #modes {
+    max-width: calc(100vw - var(--panel-w, 356px) - max(12px, env(safe-area-inset-left)) - 20px);
+  }
+  body.sky #modes .track, body.fall #modes .track {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  body.sky #modes .track::-webkit-scrollbar, body.fall #modes .track::-webkit-scrollbar {
+    display: none;
+  }
+}
 #modes .soon {
   opacity: 0.45;
   font-style: italic;
@@ -945,8 +957,8 @@ body.sky #view, body.fall #view {
   cursor: default;
 }
 body.sky #hud, body.fall #hud {
-  /* Clear of the docked panel (356px) and a gap. */
-  right: 364px;
+  /* Clear of the docked panel and a gap. */
+  right: calc(var(--panel-w, 356px) + 8px);
 }
 body.sky-empty #hud {
   visibility: hidden;
@@ -1077,9 +1089,28 @@ body.sky #detail, body.fall #detail {
   opacity: 0.5;
 }
 @media (max-width: 760px) {
-  /* Narrow screens: the panel covers the HUD, so it goes. */
+  /* Narrow screens: the panel sits above the HUD, which keeps the player keys and
+     the button bar; the diagram and the info lines make room. */
   body.sky #hud, body.fall #hud {
+    right: 0;
+  }
+  body.sky-empty #skypanel {
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+}
+/* Phones, with a panel or the album sheet at the bottom: the HUD under it is kept
+   to the player keys and the buttons. */
+@media (max-width: 760px) {
+  body.sky #nakaya, body.fall #nakaya, body.journal-open #nakaya,
+  body.sky #spectrum, body.fall #spectrum, body.journal-open #spectrum,
+  body.journal-open #rewind,
+  body.sky #conditions, body.fall #conditions, body.journal-open #conditions,
+  body.sky #info, body.fall #info, body.journal-open #info {
     display: none;
+  }
+  body.sky #left, body.fall #left, body.journal-open #left {
+    flex: 1 1 100%;
+    max-width: none;
   }
 }
 .s-days .s-day {
@@ -1218,6 +1249,64 @@ body.sky #detail, body.fall #detail {
 .j-grip:focus-visible {
   outline: none;
 }
+/* The same handle for Today's flake and The Fall (src/grip.ts): on the panel's left
+   edge, or along its top as a sheet. Their panels scroll, so it is fixed on its own. */
+.p-grip {
+  display: none;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  right: calc(var(--panel-w, 356px) - 6px);
+  width: 12px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 2;
+}
+body.sky .p-grip,
+body.fall:not(.falling) .p-grip {
+  display: block;
+}
+.p-grip::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 4px;
+  height: 44px;
+  margin-top: -22px;
+  border-radius: 2px;
+  background: rgba(200, 225, 250, 0.25);
+  transition: background 0.15s;
+}
+.p-grip:hover::after,
+.p-grip:focus-visible::after,
+.p-grip.dragging::after {
+  background: rgba(200, 225, 250, 0.7);
+}
+.p-grip:focus-visible {
+  outline: none;
+}
+@media (max-width: 760px) {
+  .p-grip {
+    top: var(--panel-top, 46vh);
+    bottom: auto;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    width: auto;
+    height: 22px;
+    cursor: ns-resize;
+  }
+  .p-grip::after {
+    top: 7px;
+    left: 50%;
+    width: 40px;
+    height: 4px;
+    margin: 0 0 0 -20px;
+  }
+  body.journal-open .p-grip {
+    display: none;
+  }
+}
 #journal[hidden] {
   display: none;
 }
@@ -1348,9 +1437,9 @@ body.puzzle #journal-btn {
     top: auto;
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
-    bottom: max(8px, env(safe-area-inset-bottom));
+    bottom: max(8px, calc(var(--hud-h, 0px) - 4px));
     width: auto;
-    max-height: var(--album-h, 54vh);
+    max-height: min(var(--album-h, 54vh), calc(100dvh - var(--hud-h, 0px) - 60px));
     padding-top: 18px;
     border-radius: 14px;
     border: 1px solid rgba(160, 190, 220, 0.15);
@@ -1373,7 +1462,6 @@ body.puzzle #journal-btn {
   }
   body.journal-open #hud {
     right: 0;
-    visibility: hidden;
   }
 }
 
@@ -1487,7 +1575,7 @@ body.falling #fallview {
   position: fixed;
   top: 0;
   left: 0;
-  width: calc(100vw - 356px);
+  width: calc(100vw - var(--panel-w, 356px));
   height: 100vh;
   height: 100dvh;
   z-index: 1;
@@ -1503,7 +1591,7 @@ body.falling #hud {
 body.falling #view {
   inset: auto;
   top: 50%;
-  left: calc((100vw - 356px) / 2);
+  left: calc((100vw - var(--panel-w, 356px)) / 2);
   width: min(62vmin, 560px);
   height: min(62vmin, 560px);
   transform: translate(-50%, -50%) rotate(var(--spin, 0rad));
@@ -1520,7 +1608,7 @@ body.falling #fallhint {
   display: block;
   position: fixed;
   left: max(14px, env(safe-area-inset-left));
-  right: calc(356px + 60px);
+  right: calc(var(--panel-w, 356px) + 60px);
   z-index: 2;
   color: #cfe0f0;
   font-size: 13px;
@@ -1539,7 +1627,7 @@ body.falling #tumble {
   display: block;
   position: fixed;
   bottom: max(44px, calc(env(safe-area-inset-bottom) + 30px));
-  left: calc((100vw - 356px) / 2);
+  left: calc((100vw - var(--panel-w, 356px)) / 2);
   transform: translateX(-50%);
   z-index: 2;
   padding: 8px 22px;

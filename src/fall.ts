@@ -11,6 +11,7 @@
 
 import { mulberry32, randomSeed, seedFromString, seedToString, waterSaturation, type WeatherPoint } from './params';
 import { BUCKETS, padPath, quantize, regimeLabel, shapeAt, summary, type Code } from './steer';
+import { dockedGrip } from './grip';
 
 /** What the prototype needs from the app. */
 export interface FallHost {
@@ -214,6 +215,7 @@ export function initFall(host: FallHost, query: URLSearchParams) {
   const gallery = h('ul', { class: 'f-gallery' });
   panel.append(title, intro, keys, skyRow, go, result, galleryTitle, gallery);
   document.body.append(panel);
+  dockedGrip(panel, 'snowflakes.fall.size');
 
   let sky = makeSky(seedFromString(query.get('fall') ?? '') ?? randomSeed());
   const setSky = (s: Sky) => {

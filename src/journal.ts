@@ -6,12 +6,11 @@
 
 import { S_FULL, T_RANGE, recipeFromSeed, seedFromString, waterSaturation, type WeatherPoint } from './params';
 import { DOTS, decodePath, dequantize, padPath } from './steer';
+import { panelGrip } from './grip';
 
 const KEY = 'snowflakes.journal.v1';
 /** The size the player dragged the album to: its width beside the flake, its height as a sheet. */
 const SIZE_KEY = 'snowflakes.album.size';
-/** Phones: the album is a sheet over the lower part of the screen (as in style.css). */
-const sheet = matchMedia('(max-width: 760px)');
 
 export interface Entry {
   /** The flake's hash: "0e38eee1", "0e38eee1/512", "0e38eee1~<path>". */
@@ -99,11 +98,20 @@ export class Journal {
     const note = document.createElement('p');
     note.className = 'j-note';
     note.textContent = 'Kept in this browser only.';
-    const grip = this.grip();
+    // Its width beside the flake (the HUD and info line keep clear of it), its height cap as a sheet;
+    // the widest beside the flake, the tallest as a sheet: the flake always keeps some room.
+    const { grip } = panelGrip({
+      panel: this.panel,
+      key: SIZE_KEY,
+      limits: () => ({ w: [260, Math.max(260, Math.min(760, innerWidth * 0.6))], h: [140, Math.max(140, innerHeight - 90)] }),
+      apply: ({ w, h }) => {
+        document.body.style.setProperty('--album-w', `${w ?? 356}px`);
+        if (h) this.panel.style.setProperty('--album-h', `${h}px`);
+        else this.panel.style.removeProperty('--album-h');
+      },
+    });
+    grip.title = 'Drag to make the album bigger or smaller';
     this.panel.append(grip, head, this.empty, this.list, note);
-    this.applySize();
-    sheet.addEventListener('change', () => this.applySize());
-    window.addEventListener('resize', () => this.applySize());
     // Typing a name must not reach the app's keys (Space, B, S…); clicks stay off the canvas.
     this.panel.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.close();
@@ -111,80 +119,6 @@ export class Journal {
     });
     this.panel.addEventListener('click', (e) => e.stopPropagation());
     document.body.append(this.panel);
-  }
-
-  private size: { w?: number; h?: number } = (() => {
-    try {
-      return JSON.parse(localStorage.getItem(SIZE_KEY) ?? '{}') ?? {};
-    } catch {
-      return {};
-    }
-  })();
-
-  /** The widest beside the flake, the tallest as a sheet: the flake always keeps some room. */
-  private limits() {
-    return { w: [260, Math.max(260, Math.min(760, innerWidth * 0.6))], h: [140, Math.max(140, innerHeight - 90)] } as const;
-  }
-
-  /** Width on wide screens (the HUD and info line keep clear of it), height cap as a sheet. */
-  private applySize() {
-    const { w, h } = this.limits();
-    const width = this.size.w ? Math.min(w[1], Math.max(w[0], this.size.w)) : 356;
-    document.body.style.setProperty('--album-w', `${width}px`);
-    if (this.size.h) this.panel.style.setProperty('--album-h', `${Math.min(h[1], Math.max(h[0], this.size.h))}px`);
-    else this.panel.style.removeProperty('--album-h');
-  }
-
-  /** The handle: its left edge beside the flake, its top edge as a sheet. Drag it, or use the arrow keys. */
-  private grip() {
-    const grip = document.createElement('div');
-    grip.className = 'j-grip';
-    grip.tabIndex = 0;
-    grip.setAttribute('role', 'separator');
-    grip.title = 'Drag to make the album bigger or smaller';
-    const set = (px: number) => {
-      const { w, h } = this.limits();
-      if (sheet.matches) this.size.h = Math.round(Math.min(h[1], Math.max(h[0], px)));
-      else this.size.w = Math.round(Math.min(w[1], Math.max(w[0], px)));
-      this.applySize();
-    };
-    const save = () => {
-      try {
-        localStorage.setItem(SIZE_KEY, JSON.stringify(this.size));
-      } catch {
-        /* the size is only a convenience */
-      }
-    };
-    const current = () => (sheet.matches ? this.panel.offsetHeight : this.panel.offsetWidth);
-    grip.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      grip.setPointerCapture(e.pointerId);
-      grip.classList.add('dragging');
-      // Keep the panel's edge where it was grabbed, wherever on the handle that was.
-      const r = this.panel.getBoundingClientRect();
-      const offset = sheet.matches ? e.clientY - r.top : e.clientX - r.left;
-      const move = (ev: PointerEvent) =>
-        set(sheet.matches ? r.bottom - (ev.clientY - offset) : r.right - (ev.clientX - offset));
-      const up = () => {
-        grip.classList.remove('dragging');
-        grip.removeEventListener('pointermove', move);
-        grip.removeEventListener('pointerup', up);
-        grip.removeEventListener('pointercancel', up);
-        save();
-      };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', up);
-      grip.addEventListener('pointercancel', up);
-    });
-    grip.addEventListener('keydown', (e) => {
-      const grow = sheet.matches ? { ArrowUp: 1, ArrowDown: -1 } : { ArrowLeft: 1, ArrowRight: -1 };
-      const d = grow[e.key as keyof typeof grow];
-      if (!d) return;
-      e.preventDefault();
-      set(current() + d * 40);
-      save();
-    });
-    return grip;
   }
 
   get open() {

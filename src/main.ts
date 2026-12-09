@@ -284,6 +284,10 @@ async function main() {
   let heardMs = 0; // sound heard since the flake finished
   // The visualizer's camera and light, on screen only (saved pictures stay as grown).
   const cam = { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0] as [number, number], hue: 0, kick: 0, go: 0 };
+  // Snowflakes tab: the player's own pan and zoom (gestures, wheel, drag), on screen only.
+  // zoom scales the view radius (below 1 is closer); pan moves the flake, in screen units, y up.
+  const look = { zoom: 1, pan: [0, 0] as [number, number], home: false, frame: 0 };
+  let resetLook = () => {}; // set once Auto's holds exist
   let lightChanged = 0;
   let beatLight = true; // the music tab's light follows the beat until one is picked
   const heardWeather = (): WeatherPoint =>
@@ -331,6 +335,7 @@ async function main() {
     if (n !== engine.n) engine.resize(n);
     settle = SETTLE_FRAMES;
     clearRewind();
+    resetLook();
     growMs = 0;
     timedOut = false;
     hold = false;
@@ -416,6 +421,8 @@ async function main() {
     return first;
   };
   function setUntil(step: number, r = 0) {
+    // Back to live on a grown flake: Auto gives it its full hold again from here.
+    if (until > 0 && step === 0 && phase === 'holding') phaseStart = performance.now();
     until = step;
     untilR = step > 0 ? r : 0;
     timeline.classList.toggle('rewound', until > 0);
@@ -432,14 +439,10 @@ async function main() {
     // Before the read lands, hold growth at the current step; scrub() runs again then.
     setUntil(Number.isFinite(step) ? Math.max(1, step) : Math.max(1, stats.grown), r);
   };
-  // The bar and its readout, each frame. It is progress while the flake grows,
-  // a knob to drag once it stops, and hidden while Auto moves on to the next one
-  // (a steered flake waits instead).
-  const rewindRow = document.querySelector<HTMLDivElement>('#rewind')!;
+  // The bar and its readout, each frame. It is progress while the flake grows and
+  // a knob to drag once it stops. Under Auto too: a rewound flake holds Auto until
+  // it is back at the end, as the pause key holds its growth.
   const showTimeline = (stats: Stats) => {
-    const off = auto && !steering;
-    rewindRow.classList.toggle('off', off);
-    if (off && until) setUntil(0);
     const growing = !stats.done && until === 0;
     syncHold(growing);
     timeline.classList.toggle('growing', growing);
@@ -454,7 +457,9 @@ async function main() {
     const text = until
       ? `rewound to ${pct}`
       : stats.done
-        ? timedOut
+        ? auto && !steering && !autoHeld()
+          ? 'grown · next soon, or drag back to stay'
+          : timedOut
           ? 'time limit · drag back to rewind'
           : 'drag back to rewind'
         : r >= stopRadius
@@ -605,6 +610,10 @@ async function main() {
       scale: Math.max(1, flakeHalf / (0.5 * band)),
     };
   };
+  // Phones: the Today and Fall panels and the album sheet sit just above the button
+  // bar (style.css), so they need its height.
+  const hudEl = document.querySelector<HTMLElement>('#hud')!;
+  new ResizeObserver(() => document.body.style.setProperty('--hud-h', `${hudEl.offsetHeight}px`)).observe(hudEl);
   const fitObserver = new ResizeObserver(measureFit);
   fitObserver.observe(document.querySelector('#hud')!);
   fitObserver.observe(canvas);
@@ -615,8 +624,15 @@ async function main() {
   });
   const screenView = (): ViewParams => {
     const v = view();
+    if (!music) {
+      easeLookHome();
+      return {
+        ...v,
+        viewRadius: v.viewRadius * fit.scale * look.zoom,
+        centre: [fit.centre[0] + look.pan[0], fit.centre[1] + look.pan[1]],
+      };
+    }
     const s = { ...v, viewRadius: v.viewRadius * fit.scale, centre: fit.centre };
-    if (!music) return s;
     return {
       ...s,
       viewRadius: s.viewRadius * cam.zoom,
@@ -656,10 +672,165 @@ async function main() {
   };
   const syncAuto = () => {
     const paused = auto && autoHeld();
-    setLabel(autoBtn, 'Auto', paused ? ': paused while saving or sharing' : auto ? ': on' : ': off');
+    const why = holds.size === 1 && holds.has('look') ? ': paused while zoomed in' : ': paused while saving or sharing';
+    setLabel(autoBtn, 'Auto', paused ? why : auto ? ': on' : ': off');
     autoBtn.setAttribute('aria-pressed', String(auto && !paused));
   };
   syncAuto();
+
+  // Pan and zoom on the Snowflakes tab. Gestures first: pinch and two-finger drag on a
+  // touch screen; on a trackpad pinch zooms and a two-finger swipe pans (Safari's own
+  // gesture events as well, for the Mac app). A mouse wheel zooms, a drag pans. Zooming
+  // in holds Auto on this flake; a click while zoomed glides back instead of starting
+  // the next one, and so does a new flake or 0.
+  const lookable = !prototype && !musicMode;
+  const MAX_MAG = 8;
+  const zoomedIn = () => look.zoom < 0.999 || Math.hypot(look.pan[0], look.pan[1]) > 0.01;
+  const syncLookHold = () => holdAuto('look', 0, zoomedIn() && !look.home);
+  resetLook = () => {
+    look.zoom = 1;
+    look.pan = [0, 0];
+    look.home = false;
+    syncLookHold();
+  };
+  function easeLookHome() {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - look.frame) / 1000);
+    look.frame = now;
+    if (!look.home) return;
+    const k = 1 - Math.exp(-dt / 0.12);
+    look.zoom += (1 - look.zoom) * k;
+    look.pan = [look.pan[0] * (1 - k), look.pan[1] * (1 - k)];
+    if (Math.abs(1 - look.zoom) < 0.002 && Math.hypot(look.pan[0], look.pan[1]) < 0.002) resetLook();
+  }
+  // A point on the canvas, in screen units from its middle, y up.
+  const toUnits = (x: number, y: number): [number, number] => {
+    const r = canvas.getBoundingClientRect();
+    const half = 0.5 * Math.min(r.width, r.height);
+    return [(x - r.left - r.width / 2) / half, -(y - r.top - r.height / 2) / half];
+  };
+  const unitsPerPx = () => {
+    const r = canvas.getBoundingClientRect();
+    return 2 / Math.min(r.width, r.height);
+  };
+  // The flake may go off to the side, but never out of reach.
+  const clampPan = () => {
+    const lim = 1 / look.zoom - 1 + 0.3;
+    look.pan = [Math.max(-lim, Math.min(lim, look.pan[0])), Math.max(-lim, Math.min(lim, look.pan[1]))];
+  };
+  /** Magnify by factor about point c (screen units): what is under c stays there. */
+  const zoomAt = (factor: number, c: [number, number]) => {
+    look.home = false;
+    const before = look.zoom;
+    look.zoom = Math.min(1, Math.max(1 / MAX_MAG, look.zoom / factor));
+    const k = before / look.zoom;
+    const total = [fit.centre[0] + look.pan[0], fit.centre[1] + look.pan[1]];
+    look.pan = [c[0] + (total[0] - c[0]) * k - fit.centre[0], c[1] + (total[1] - c[1]) * k - fit.centre[1]];
+    clampPan();
+    // All the way out: glide back to the middle.
+    if (look.zoom >= 1) look.home = true;
+    syncLookHold();
+  };
+  const panBy = (dxPx: number, dyPx: number) => {
+    look.home = false;
+    const u = unitsPerPx();
+    look.pan = [look.pan[0] + dxPx * u, look.pan[1] - dyPx * u];
+    clampPan();
+    syncLookHold();
+  };
+  let dragged = false; // the click that ends a drag or pinch doesn't start a new flake
+  if (lookable) {
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const px = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+        const dx = e.deltaX * px;
+        const dy = e.deltaY * px;
+        // A trackpad pinch arrives as a wheel with ctrlKey (Chrome, Firefox, Edge).
+        if (e.ctrlKey) return zoomAt(Math.exp(-dy * 0.01), toUnits(e.clientX, e.clientY));
+        // A mouse wheel: whole notches, up and down only. Anything else is a two-finger swipe.
+        const notch = e.deltaMode !== 0 || (dx === 0 && Math.abs(dy) >= 40 && Number.isInteger(dy));
+        if (notch) zoomAt(Math.exp(-dy * 0.0015), toUnits(e.clientX, e.clientY));
+        else panBy(-dx, -dy);
+      },
+      { passive: false },
+    );
+    // Safari's trackpad pinch (and the Mac app's web view): gesture events with a scale.
+    let gestureScale = 1;
+    type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number };
+    canvas.addEventListener('gesturestart', (e) => {
+      e.preventDefault();
+      gestureScale = 1;
+    });
+    canvas.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      const g = e as GestureEvent;
+      zoomAt(g.scale / gestureScale, toUnits(g.clientX, g.clientY));
+      gestureScale = g.scale;
+    });
+    canvas.addEventListener('gestureend', (e) => e.preventDefault());
+    // Pointers: one drags, two pinch and drag together.
+    const pointers = new Map<number, [number, number]>();
+    let moved = 0;
+    const spanMid = () => {
+      const [a, b] = [...pointers.values()];
+      return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as [number, number] };
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      try {
+        canvas.setPointerCapture(e.pointerId); // keep the drag when it leaves the canvas
+      } catch {
+        /* a pointer that is already gone */
+      }
+      if (pointers.size === 1) {
+        moved = 0;
+        dragged = false;
+      }
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const was = pointers.get(e.pointerId);
+      if (!was) return;
+      if (pointers.size === 2) {
+        const before = spanMid();
+        pointers.set(e.pointerId, [e.clientX, e.clientY]);
+        const after = spanMid();
+        dragged = true;
+        if (before.d > 0) zoomAt(after.d / before.d, toUnits(after.mid[0], after.mid[1]));
+        panBy(after.mid[0] - before.mid[0], after.mid[1] - before.mid[1]);
+        return;
+      }
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      const dx = e.clientX - was[0];
+      const dy = e.clientY - was[1];
+      moved += Math.hypot(dx, dy);
+      // A few pixels of wobble is still a click.
+      if (moved > 6) {
+        dragged = true;
+        panBy(dx, dy);
+      }
+    });
+    const lift = (e: PointerEvent) => pointers.delete(e.pointerId);
+    canvas.addEventListener('pointerup', lift);
+    canvas.addEventListener('pointercancel', lift);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === '0' && !(e.target instanceof HTMLInputElement)) look.home = zoomedIn();
+    });
+  }
+  /** A click on the flake: back to the whole flake if zoomed or moved; false if there was nothing to undo. */
+  const lookClick = () => {
+    if (dragged) {
+      dragged = false;
+      return true;
+    }
+    if (!zoomedIn()) return false;
+    look.home = true;
+    syncLookHold();
+    return true;
+  };
   // Picking a flake to look at (history, the journal) stops Auto, and Steer won't turn it back on.
   const stopAuto = () => {
     auto = false;
@@ -956,7 +1127,7 @@ async function main() {
   const diagram = document.querySelector('#nakaya')!;
   diagram.before(nowRow);
   nowRow.append(diagram, spectrum, document.querySelector('#transport')!);
-  canvas.addEventListener('click', () => !prototype && !musicMode && next());
+  canvas.addEventListener('click', () => !prototype && !musicMode && !lookClick() && next());
   backBtn.onclick = (e) => {
     e.stopPropagation();
     if (historyIndex() > 0) history.back();

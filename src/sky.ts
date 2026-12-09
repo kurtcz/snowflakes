@@ -6,6 +6,7 @@
 
 import { S_FULL, T_RANGE, iceExcess, mulberry32 } from './params';
 import { BUCKETS, S_RANGE, quantize, type Code } from './steer';
+import { dockedGrip } from './grip';
 
 /** What the prototype needs from the app. */
 export interface SkyHost {
@@ -365,6 +366,7 @@ export function initSky(host: SkyHost, query: URLSearchParams) {
   document.body.classList.add('sky');
   const panel = h('div', { id: 'skypanel' });
   document.body.append(panel);
+  dockedGrip(panel, 'snowflakes.sky.size');
 
   const form = h('form', { class: 's-place' });
   const input = h('input', { type: 'search', placeholder: 'City or place', 'aria-label': 'Place', enterkeyhint: 'search' });
