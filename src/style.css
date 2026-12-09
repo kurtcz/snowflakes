@@ -1958,10 +1958,15 @@ body.globe #hud {
   background: rgba(160, 190, 220, 0.2);
 }
 
-/* The Music tab: Auto, Steer and the flake's own sound don't apply there. */
+/* The Music tab: Auto, Steer and the flake's own sound don't apply there, nor
+   the album, Save and Share, which keep the flake without its music. */
 body.music #auto,
 body.music #steer,
-body.music #transport #sound {
+body.music #transport #sound,
+body.music #pin,
+body.music #journal-btn,
+body.music #save,
+body.music #share {
   display: none;
 }
 

@@ -1409,12 +1409,10 @@ async function main() {
     shareBtn.textContent = (busy === 'share' && progress) || (readyVideo?.via === 'share' ? 'Share: video ready' : 'Share');
     saveBtn.title = busy
       ? 'Making the growth video: open to stop'
-      : `Save a high-resolution PNG (S) or a video of the growth (V)${musicMode ? ', in the plain view without the moving camera' : ''}`;
+      : 'Save a high-resolution PNG (S) or a video of the growth (V)';
     shareBtn.title = busy
       ? 'Making the growth video: open to stop'
-      : musicMode
-        ? 'Send a link to this flake: it regrows the same flake in the Snowflakes tab, without the song'
-        : 'Send a link to this flake, with its picture or a video of its growth';
+      : 'Send a link to this flake, with its picture or a video of its growth';
   };
   syncSave();
   // A video takes a while and the app stands still meanwhile, so a card in the
@@ -1625,6 +1623,7 @@ async function main() {
   for (const b of [saveBtn, shareBtn]) new MutationObserver(watchMenus).observe(b, { attributeFilter: ['aria-expanded'] });
   window.addEventListener('keydown', (e) => {
     if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // the map and the globe save their own pictures
+    if (musicMode) return; // the Music tab has no Save: a picture or video would leave the music out
     if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
     if (e.key === 's') void saveImage();
     else if (e.key === 'v') {
@@ -1872,7 +1871,7 @@ async function main() {
     journal.sync();
   };
   window.addEventListener('keydown', (e) => {
-    if (puzzleMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
+    if (puzzleMode || musicMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
     if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // nothing to pin on the map or the globe itself
     if (e.key === 'p') pin();
     else if (e.key === 'a' || e.key === 'j') journal.toggle();
