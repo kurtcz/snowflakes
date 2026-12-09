@@ -38,6 +38,9 @@
     "android": {
       "debugApplicationIdSuffix": ".debug"
     },
+    "macOS": {
+      "entitlements": "Entitlements.plist"
+    },
     "category": "Entertainment",
     "shortDescription": "Endless, physically grown snowflakes"
   }

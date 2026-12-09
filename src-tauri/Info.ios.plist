@@ -4,5 +4,7 @@
 <dict>
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>Saves the snowflake you chose to your photo library.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>In the Music tab, the microphone hears the music playing near you and grows a snowflake from it. Nothing is recorded or sent anywhere.</string>
 </dict>
 </plist>
