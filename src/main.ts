@@ -80,6 +80,7 @@ const SETTLE_FRAMES = MAX_IN_FLIGHT + 3;
 const SAVER_FRAME_MS = 1000 / 33;
 const SAVER_GPU_MS = 8; // draws after a change, for late stats to arrive
 const STEER_PACE_MS = 220; // fastest a steered flake's path advances, per bucket
+const HASH_MS = 2000; // the address bar follows a live, steered flake at most this often
 // Music: sound (energy × seconds, energy 0–1 above the gate) spent per bucket of
 // the path; at a typical loudness a flake takes most of a minute.
 const MUSIC_BUCKET_FUEL = 0.45;
@@ -364,6 +365,7 @@ async function main() {
   };
 
   const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[], size?: number) => {
+    flushHash();
     if (n !== engine.n) engine.resize(n);
     settle = SETTLE_FRAMES;
     clearRewind();
@@ -425,6 +427,28 @@ async function main() {
     seedToString(recipe.seed) +
     (steer ? `~${encodePath(steer.codes)}${steer.size && steer.size < BUCKETS ? `.${steer.size}` : ''}` : '') +
     (engine.n === REFERENCE_N ? '' : `/${engine.n}`);
+
+  // The address bar follows a live, steered flake at most every HASH_MS: each
+  // committed bucket marks the hash due, and the frame loop writes it. It is
+  // written at once when the path is final, and flushed before anything reads
+  // location or adds a history entry (share, Back and Forward, a new flake) and
+  // when the page is hidden, so a reload or bookmark gets the latest path.
+  let hashDue = 0; // ms: when the pending write is due; 0: none pending
+  let hashWritten = -Infinity;
+  const writeHash = () => {
+    hashDue = 0;
+    hashWritten = performance.now();
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+  };
+  const markHash = () => {
+    if (!steer?.live) return writeHash();
+    hashDue ||= Math.max(performance.now(), hashWritten + HASH_MS);
+  };
+  const flushHash = () => {
+    if (hashDue) writeHash();
+  };
+  addEventListener('pagehide', flushHash);
+  document.addEventListener('visibilitychange', () => document.hidden && flushHash());
 
   // The timeline is a growth bar: it fills to the radius grown so far (of the
   // stop radius) and can be dragged back over it; position → radius → the first
@@ -570,6 +594,7 @@ async function main() {
     phase = 'growing';
     phaseStart = performance.now();
     // The old branch stays one Back away.
+    flushHash();
     history.pushState({ i: historyIndex() + 1 }, '', `${location.pathname}${location.search}#${flakeId()}`);
     syncBack();
   };
@@ -596,7 +621,7 @@ async function main() {
     if (steer.codes.length === BUCKETS) steer.live = false;
     engine.setSteer(steerState(steer.codes), steerRingRadii(steer.codes));
     hud.setSteered(steer.codes);
-    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+    markHash();
   };
 
   // Music: each bucket the sound has paid for, in the weather heard since the last.
@@ -614,7 +639,7 @@ async function main() {
     if (steer.codes.length === BUCKETS) steer.live = false;
     engine.setSteer(steerState(steer.codes), steerRingRadii(steer.codes));
     hud.setSteered(steer.codes);
-    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+    markHash();
   };
 
   const next = () => {
@@ -980,7 +1005,7 @@ async function main() {
     steer.live = false;
     if (steer.codes.length < BUCKETS) steer.size = steer.codes.length;
     engine.setSteer(steerState(steer.codes, steer.size), steerRingRadii(steer.codes));
-    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+    writeHash();
     hud.setHandle(null);
   };
   const stopMusic = () => {
@@ -1274,6 +1299,7 @@ async function main() {
   if (musicMode) nextBtn.title = 'New snowflake now (N). Otherwise one follows once a few more seconds of sound are heard after this one has grown';
   // With a song playing the player keys pause the song, which pauses the growth with it.
   const playPause = () => {
+    flushHash();
     if (music && musicIn.kind === 'file') musicIn.toggle();
     else hold = !hold;
   };
@@ -1290,6 +1316,7 @@ async function main() {
   canvas.addEventListener('click', () => !lookClick() && !prototype && !musicMode && next());
   backBtn.onclick = (e) => {
     e.stopPropagation();
+    flushHash();
     if (historyIndex() > 0) history.back();
   };
   window.addEventListener('keydown', (e) => {
@@ -1306,8 +1333,13 @@ async function main() {
       else playPause();
     } else if (e.key === 'n') next();
     else if (e.key === 'w' && !musicMode) setSteering(!steering);
-    else if (e.key === 'ArrowLeft' && historyIndex() > 0) history.back();
-    else if (e.key === 'ArrowRight') history.forward();
+    else if (e.key === 'ArrowLeft' && historyIndex() > 0) {
+      flushHash();
+      history.back();
+    } else if (e.key === 'ArrowRight') {
+      flushHash();
+      history.forward();
+    }
   });
   // While a flake is watched, the bars fade (with a mouse) or hide with H. Not
   // in the prototypes, whose panels and controls are what they are for.
@@ -1315,6 +1347,7 @@ async function main() {
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
   // Music too: Back replays an earlier flake from the weather the song gave it.
   window.addEventListener('popstate', () => {
+    hashDue = 0; // the browser is on another entry now: the pending write would land on it
     if (prototype) return;
     const f = parseHash();
     const samePath = (f?.path ? encodePath(f.path) : '') === (steer ? encodePath(steer.codes) : '');
@@ -1660,6 +1693,7 @@ async function main() {
   // Share the link (it regrows this exact flake); where the platform accepts files,
   // the picture (or the video) goes with it.
   const shareInfo = () => {
+    flushHash();
     const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : mapMode ? shareLink(flakeId()) : location.href;
     return { url, title: `Snowflake ${flakeId()}`, text: describeFlake() };
   };
@@ -2260,6 +2294,7 @@ async function main() {
   let fpsStart = performance.now();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
+    if (hashDue && performance.now() >= hashDue) writeHash();
     if (paused || exporting) {
       settle = SETTLE_FRAMES; // an export draws into the canvas too: draw again after
       return;
