@@ -2020,6 +2020,26 @@ body.globe #hud {
   background: rgba(160, 190, 220, 0.2);
 }
 
+/* The Music tab's first hint (src/musichint.ts): the message card's look. */
+.menu.music-hint {
+  padding: 12px 14px;
+  width: min(340px, calc(100vw - 16px));
+  gap: 8px;
+}
+.menu.music-hint p {
+  margin: 0;
+  color: #b8c8d8;
+  font-size: 0.9em;
+  white-space: normal;
+}
+.menu.music-hint p.music-hint-more {
+  color: #8a9cb0;
+  font-size: 0.8em;
+}
+.menu.music-hint .message-actions button:disabled {
+  opacity: 0.45;
+}
+
 /* The Music tab: Auto, Steer and the flake's own sound don't apply there, nor
    the album, Save and Share, which keep the flake without its music. */
 body.music #auto,

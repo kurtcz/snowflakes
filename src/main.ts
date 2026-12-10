@@ -66,6 +66,7 @@ import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from '.
 import { prepareSoundCapture } from './audiorec';
 import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
 import { MusicInput, musicWeather, type MusicFrame } from './music';
+import { musicHint, rememberSoundPicked, soundPickedBefore } from './musichint';
 
 const HOLD_MS = 7000;
 const FADE_MS = 900;
@@ -1048,6 +1049,8 @@ async function main() {
     try {
       endListening();
       await how();
+      rememberSoundPicked();
+      closeHint();
       // A new sound grows a new flake.
       Object.assign(cam, { rot: 0, spin: 0, zoom: 1, fill: 1, t: 0, pan: [0, 0], hue: 0, kick: 0, go: 0 });
       lightChanged = performance.now();
@@ -1076,6 +1079,7 @@ async function main() {
     void listen(() => musicIn.useFile(file));
   };
   const micOk = !!navigator.mediaDevices?.getUserMedia;
+  let closeHint = () => {};
   const openMusic = dropdown(musicBtn, () => [
     {
       label: 'Microphone',
@@ -1117,7 +1121,8 @@ async function main() {
   syncMusic();
   // The microphone comes back after a reload if it was on and is still allowed (a
   // file can't: the page can't reopen it). If the permission is unknown it asks.
-  if (musicMode && micOk && localStorage.getItem(MIC_KEY) === '1') {
+  const restoringMic = musicMode && micOk && localStorage.getItem(MIC_KEY) === '1';
+  if (restoringMic) {
     void (async () => {
       const allowed = await navigator.permissions
         ?.query({ name: 'microphone' as PermissionName })
@@ -1125,6 +1130,26 @@ async function main() {
         .catch(() => true);
       if (allowed !== false && !musicIn.active) void listen(() => musicIn.useMic());
     })();
+  }
+  // The tab plays nothing by itself: until a sound has been picked once on this
+  // device, each visit opens with a card saying so, with the two sources at hand.
+  if (musicMode && !restoringMic && !soundPickedBefore()) {
+    setTimeout(() => {
+      if (musicIn.active || musicBtn.hidden) return;
+      closeHint = musicHint(
+        musicBtn,
+        {
+          label: 'Microphone',
+          title: micOk ? 'Listen to the room: play music near the device' : 'This browser gives no microphone here',
+          disabled: !micOk,
+          select: () => {
+            rememberMic(true);
+            void listen(() => musicIn.useMic());
+          },
+        },
+        { label: 'Play a file…', title: 'Play a song from this device and grow it', select: () => fileInput.click() },
+      );
+    }, 600); // after the first frames, so it reads as the page's question, not a flash
   }
   window.addEventListener('keydown', (e) => {
     if (e.key === 'u' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey && musicMode) openMusic();
