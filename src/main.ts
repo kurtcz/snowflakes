@@ -497,6 +497,7 @@ async function main() {
   // The bar's position → radius → the first step that reached it. Past what has
   // grown, or before the lattice is read, it is live (a read is then on its way).
   const scrub = () => {
+    if (music) return;
     const r = Math.round((Number(timeline.value) / Number(timeline.max)) * stopRadius);
     const stats = engine.latestStats;
     if (r >= stats.radius) return setUntil(0);
@@ -508,12 +509,28 @@ async function main() {
   // The bar and its readout, each frame. It is progress while the flake grows and
   // a knob to drag once it stops. Under Auto too: a rewound flake holds Auto until
   // it is back at the end, as the pause key holds its growth.
+  // The Music tab's status: what the sound is doing, without a percentage (the bar shows how far).
+  const musicStatus = () =>
+    hold || songPaused()
+      ? 'paused'
+      : !steer?.live
+        ? 'growing'
+        : !musicIn.active
+          ? 'choose a sound (Source)'
+          : musicIn.dead
+            ? 'the microphone sends nothing · restart the browser'
+            : musicIn.blocked
+              ? 'click to listen'
+              : !mf.sounding
+                ? 'waiting for sound'
+                : 'listening';
   const showTimeline = (stats: Stats) => {
     const growing = !stats.done && until === 0;
     // Music's Pause freezes the whole show, so it still means something once the flake has grown.
     syncHold(growing || (music && !songFromFile() && until === 0));
-    timeline.classList.toggle('growing', growing);
-    if (growing && document.activeElement === timeline) timeline.blur();
+    // On the Music tab the bar is only progress: the music moves it, never a drag.
+    timeline.classList.toggle('growing', growing || music);
+    if ((growing || music) && document.activeElement === timeline) timeline.blur();
     const r = until ? untilR : pulseR || stats.radius;
     if (until === 0) timeline.value = String(Math.round((1000 * r) / stopRadius));
     timeline.style.setProperty('--fill', `${Number(timeline.value) / 10}%`);
@@ -524,26 +541,22 @@ async function main() {
     const text = until
       ? `rewound to ${pct}`
       : stats.done
-        ? auto && !steering && !autoHeld()
+        ? music
+          ? revisited || hold
+            ? 'grown'
+            : 'grown · next soon'
+          : auto && !steering && !autoHeld()
           ? 'grown · next soon, or drag back to stay'
           : timedOut
           ? 'time limit · drag back to rewind'
           : 'drag back to rewind'
         : r >= stopRadius
           ? 'finishing…'
-          : hold || songPaused()
-            ? `paused · ${pct}`
-            : music && steer?.live && !musicIn.active
-              ? `choose a sound (Source) · ${pct}`
-              : music && steer?.live && musicIn.dead
-              ? `the microphone sends nothing · restart the browser · ${pct}`
-              : music && steer?.live && musicIn.blocked
-              ? `click to listen · ${pct}`
-              : music && steer?.live && !mf.sounding
-              ? `waiting for sound · ${pct}`
-              : music && steer?.live
-                ? `listening · ${pct}`
-                : `growing · ${pct}`;
+          : music
+            ? musicStatus()
+            : hold || songPaused()
+              ? `paused · ${pct}`
+              : `growing · ${pct}`;
     if (when.textContent !== text) when.textContent = text;
     when.title = until && !steer ? 'Only steered flakes (W) can branch' : '';
   };
@@ -554,6 +567,10 @@ async function main() {
   timeline.addEventListener('focus', readReach);
   timeline.addEventListener('click', (e) => e.stopPropagation());
   timeline.addEventListener('input', scrub);
+  if (music) {
+    timeline.tabIndex = -1;
+    timeline.title = 'Growth so far, moved by the music';
+  }
 
   // Branch: go back to the rewound point and grow on in weather set now. The path
   // keeps the buckets the crystal had already read there; the GPU then holds at
