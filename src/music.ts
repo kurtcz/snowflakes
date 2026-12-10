@@ -32,7 +32,14 @@ const MIN_HZ = 30; // below: rumble, handling noise, DC
 const MAX_HZ = 14000; // above: hiss
 const ZERO_S = 3; // seconds of exact zeros before the microphone counts as dead
 const GATE_DB = 12; // above the noise floor before the sound counts (9 let breathing count)
-const STEADY_DB = 0.9; // a level that wavers less than this (mean, dB) is steady noise, not music
+// Noise or music: how much the spectrum's shape (each band against the whole)
+// changes, in dB, averaged over the bands and over about a second. Measured on
+// the analyser's own numbers: songs, compressed or not, 3.4 and up; fans, hum,
+// hiss and pink noise 1.7 at most. The overall level can't tell them apart: a
+// compressed song holds it as steady as a fan for seconds at a time.
+const STEADY_SHIFT = 2.3; // under this, the sound is steady noise...
+const STEADY_S = 3; // ...once it has been for this long, and the floor rises to it
+const MUSIC_SHIFT = 2.8; // over this, it is music: a floor that rose under it drops back
 const RANGE_DB = 30; // below the recent peak, where a level reads 0
 const PEAK_FALL_DB = 6; // per second: how fast the gain recovers after a loud knock
 const BAND_COUNT = 24;
@@ -59,8 +66,10 @@ export class MusicInput {
   private url: string | null = null;
   private floor = -80; // dB: the noise floor, tracked from the quietest frames
   private lastAll = -140; // dB: the latest level of the whole band, for state()
-  private mean: number | null = null; // dB: the level, averaged over about a second
-  private waver = 3; // dB: how far the level strays from that average, averaged too
+  private shape: Float32Array | null = null; // dB: each band against the whole level, averaged over about a second
+  private shift = 3; // dB: how far the bands stray from that shape, averaged too (see STEADY_SHIFT)
+  private steadyS = 0; // seconds the shift has been under STEADY_SHIFT
+  private quiet = -80; // dB: the floor before it last rose under a steady sound, to drop back to
   private lastSum = NaN; // the previous frame's spectrum, summed: the same again means no new audio
   private stuckS = 0; // seconds the spectrum hasn't changed
   private stuckClock = 0; // s: the audio context's clock when the spectrum stopped changing
@@ -149,9 +158,10 @@ export class MusicInput {
     this.attachMic(ctx, stream);
     this.kind = 'mic';
     this.title = 'Microphone';
-    this.floor = -80;
-    this.mean = null;
-    this.waver = 3;
+    this.floor = this.quiet = -80;
+    this.shape = null;
+    this.shift = 3;
+    this.steadyS = 0;
     this.peak = -120; // rises to the first sound at once
     this.onChange?.();
   }
@@ -224,9 +234,10 @@ export class MusicInput {
     this.source = src;
     this.kind = 'file';
     this.title = file.name.replace(/\.[^.]+$/, '');
-    this.floor = -100; // a file's silence is digital silence
-    this.mean = null;
-    this.waver = 3;
+    this.floor = this.quiet = -100; // a file's silence is digital silence
+    this.shape = null;
+    this.shift = 3;
+    this.steadyS = 0;
     this.peak = -120;
     audio.onended = () => this.onChange?.();
     audio.onpause = audio.onplay = () => this.onChange?.();
@@ -281,8 +292,10 @@ export class MusicInput {
       track: t ? { label: t.label, readyState: t.readyState, muted: t.muted, enabled: t.enabled } : null,
       dead: this.dead,
       levelDb: r(this.lastAll),
-      waverDb: r(this.waver),
+      shiftDb: r(this.shift), // how much the spectrum's shape changes: under 2.3 noise, over 2.8 music
+      steadyS: r(this.steadyS), // over 3: heard as noise, and the floor rises
       floorDb: r(this.floor),
+      quietDb: r(this.quiet), // under floorDb: the floor has risen under a steady sound, and drops back here under music
       gateDb: r(this.floor + GATE_DB),
       peakDb: r(this.peak),
     };
@@ -330,19 +343,41 @@ export class MusicInput {
     const db = (p: number) => 10 * Math.log10(p + 1e-14);
     const level = (p: number) => Math.min(1, Math.max(0, (db(p) - this.peak + RANGE_DB) / RANGE_DB));
 
+    // Each band's power (log-spaced), for the spectrum's shape and the bars.
+    const bandP = new Float32Array(BAND_COUNT);
+    for (let b = 0; b < BAND_COUNT; b++) {
+      let p = 0;
+      const i0 = this.bandEdges[b];
+      const i1 = Math.max(i0, this.bandEdges[b + 1] - 1);
+      for (let i = i0; i <= i1 && i < spec.length; i++) p += 10 ** (Math.max(-140, spec[i]) / 10);
+      bandP[b] = p / (i1 - i0 + 1);
+    }
+
     // The whole audible band sets the level. The noise floor sinks toward quieter
     // frames over about a second (one quiet frame doesn't drag it down, which made
-    // the room's own noise count), rises under sound near it, and rises faster
-    // under a steady sound above the gate (a fan, hiss: noise wavers little, music
-    // a lot). It never rises under music, which it used to reach after about 45 s.
+    // the room's own noise count), and rises only under a sound whose spectrum has
+    // held its shape for STEADY_S (a fan, hiss), slowly near the floor and faster
+    // above the gate; under music it drops back to where it was before it rose.
+    // It used to rise under any steady level, which a compressed song is for
+    // seconds at a time, and under any sound just over it, until it reached the
+    // music: that then stayed silent until the song stopped (turned up it came
+    // back, turned down again it went).
     const all = db(power(MIN_HZ, MAX_HZ));
     this.lastAll = all;
     const k = Math.min(1, dt);
-    this.mean = this.mean === null ? all : this.mean + (all - this.mean) * k;
-    this.waver += (Math.abs(all - this.mean) - this.waver) * k;
+    const shape = (this.shape ??= Float32Array.from(bandP, (p) => db(p) - all));
+    let moved = 0;
+    for (let b = 0; b < BAND_COUNT; b++) {
+      const rel = db(bandP[b]) - all;
+      moved += Math.abs(rel - shape[b]);
+      shape[b] += (rel - shape[b]) * k;
+    }
+    this.shift += (moved / BAND_COUNT - this.shift) * k;
+    this.steadyS = this.shift < STEADY_SHIFT ? this.steadyS + dt : 0;
     if (all < this.floor) this.floor = Math.max(-120, this.floor + (all - this.floor) * k);
-    else if (all <= this.floor + GATE_DB) this.floor = Math.min(-45, this.floor + 1 * dt);
-    else if (this.waver < STEADY_DB) this.floor = Math.min(-45, this.floor + 3 * dt);
+    else if (this.steadyS > STEADY_S) this.floor = Math.min(-45, this.floor + (all <= this.floor + GATE_DB ? 1 : 3) * dt);
+    if (this.floor <= this.quiet) this.quiet = this.floor;
+    else if (this.shift > MUSIC_SHIFT) this.floor += (this.quiet - this.floor) * k;
     // Sounding: over the gate. How loud: against the recent peak (an automatic
     // gain), which falls back slowly in quiet passages but never into the noise.
     const sounding = all > this.floor + GATE_DB;
@@ -360,12 +395,7 @@ export class MusicInput {
     let wsum = 0;
     let csum = 0;
     for (let b = 0; b < BAND_COUNT; b++) {
-      let p = 0;
-      const i0 = this.bandEdges[b];
-      const i1 = Math.max(i0, this.bandEdges[b + 1] - 1);
-      for (let i = i0; i <= i1 && i < spec.length; i++) p += 10 ** (Math.max(-140, spec[i]) / 10);
-      p /= i1 - i0 + 1;
-      bands[b] = sounding ? level(p) : 0;
+      bands[b] = sounding ? level(bandP[b]) : 0;
       wsum += bands[b];
       csum += bands[b] * b;
     }
