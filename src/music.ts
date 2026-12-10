@@ -63,6 +63,7 @@ export class MusicInput {
   private waver = 3; // dB: how far the level strays from that average, averaged too
   private lastSum = NaN; // the previous frame's spectrum, summed: the same again means no new audio
   private stuckS = 0; // seconds the spectrum hasn't changed
+  private stuckClock = 0; // s: the audio context's clock when the spectrum stopped changing
   private zeroSince: number | null = null; // ms: since when the microphone has sent nothing but exact zeros
   private wave: Float32Array<ArrayBuffer> | null = null;
   private lastRevive = 0; // ms: when the microphone was last reconnected
@@ -169,26 +170,38 @@ export class MusicInput {
    * The microphone stopped feeding the page (the system took it, the audio
    * device changed, the context was suspended): the spectrum froze until a
    * reload. Resume the context and, if that isn't enough, open the microphone
-   * again, keeping the levels it had learned.
+   * again, keeping the levels it had learned. A context that says it is running
+   * while its clock stands still (the audio device changed under it, or the Mac
+   * slept) never runs again: it is closed and the microphone joins a new one.
    */
   private async revive() {
-    const ctx = this.ctx;
+    let ctx = this.ctx;
     if (this.kind !== 'mic' || !ctx || performance.now() - this.lastRevive < 4000) return;
     this.lastRevive = performance.now();
     if (ctx.state !== 'running') {
       await ctx.resume().catch(() => {});
       if ((ctx.state as AudioContextState) === 'running' && this.stream?.getAudioTracks()[0]?.readyState === 'live') return;
     }
+    const stalled = this.stuckS > 1 && ctx.state === 'running' && ctx.currentTime - this.stuckClock < 0.5;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
-      if (this.kind !== 'mic') return stream.getTracks().forEach((t) => t.stop());
+      if (this.kind !== 'mic' || this.ctx !== ctx) return stream.getTracks().forEach((t) => t.stop());
       this.stream?.getTracks().forEach((t) => {
         t.onended = null;
         t.stop();
       });
       this.source?.disconnect();
+      if (stalled) {
+        console.warn(`Snowflakes: the audio clock stopped at ${ctx.currentTime.toFixed(2)} s; starting a new audio context`);
+        ctx.onstatechange = null;
+        this.analyser?.disconnect();
+        void ctx.close().catch(() => {});
+        this.ctx = null;
+        ctx = this.context(); // a new analyser too, at the new device's sample rate
+        this.lastSum = NaN;
+      }
       this.attachMic(ctx, stream);
       this.onChange?.();
     } catch {
@@ -263,6 +276,8 @@ export class MusicInput {
     return {
       kind: this.kind,
       context: this.ctx?.state ?? null,
+      clockS: this.ctx ? r(this.ctx.currentTime) : null, // standing still while "running": the context has stalled
+      stuckS: r(this.stuckS),
       track: t ? { label: t.label, readyState: t.readyState, muted: t.muted, enabled: t.enabled } : null,
       dead: this.dead,
       levelDb: r(this.lastAll),
@@ -296,6 +311,7 @@ export class MusicInput {
     // after a second and a half reconnect.
     let sum = 0;
     for (let i = 0; i < spec.length; i += 7) sum += spec[i];
+    if (sum === this.lastSum && this.stuckS === 0) this.stuckClock = this.ctx.currentTime;
     this.stuckS = sum === this.lastSum ? this.stuckS + dt : 0;
     this.lastSum = sum;
     if (this.kind === 'mic' && this.stuckS > 0.25) {
