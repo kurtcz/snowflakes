@@ -28,7 +28,14 @@ export interface MusicFrame {
   bands: Float32Array;
 }
 
-const MIN_HZ = 30; // below: rumble, handling noise, DC
+const MIN_HZ = 45; // below: rumble, footsteps, handling noise, DC (a kick drum's weight is 50–100 Hz)
+// Skipping the bins under MIN_HZ isn't enough: they are 23 Hz wide, and a loud
+// 25 Hz rumble spilled into the next ones and filled the bass and the first bar.
+// A 4th-order Butterworth high-pass at MIN_HZ (two biquads) in front of the
+// analyser takes it out first. Only the analyser hears it: a file plays
+// unfiltered. Web Audio takes a high-pass's Q in dB, not as a ratio: the
+// Butterworth Qs 0.5412 and 1.3066 given plain made a 4 dB bump at 60 Hz.
+const HIGHPASS_Q = [0.5412, 1.3066].map((q) => 20 * Math.log10(q));
 const MAX_HZ = 14000; // above: hiss
 const ZERO_S = 3; // seconds of exact zeros before the microphone counts as dead
 const GATE_DB = 12; // above the noise floor before the sound counts (9 let breathing count)
@@ -43,6 +50,11 @@ const MUSIC_SHIFT = 2.8; // over this, it is music: a floor that rose under it d
 const RANGE_DB = 30; // below the recent peak, where a level reads 0
 const PEAK_FALL_DB = 6; // per second: how fast the gain recovers after a loud knock
 const BAND_COUNT = 24;
+// The bars lean up 3 dB an octave, pivoting at the middle of the band (about
+// 800 Hz): music falls about that fast, so untilted the bass held the top and
+// hi-hats and voices barely showed. Only the bars: the levels and the
+// brightness that set the weather stay untilted, as musicWeather was tuned.
+const TILT = Array.from({ length: BAND_COUNT }, (_, b) => (MAX_HZ / MIN_HZ) ** ((b + 0.5) / BAND_COUNT - 0.5));
 
 const SILENT: MusicFrame = {
   energy: 0,
@@ -59,6 +71,7 @@ const SILENT: MusicFrame = {
 export class MusicInput {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private input: BiquadFilterNode | null = null; // the high-pass in front of the analyser, where sources connect
   private spectrum: Float32Array<ArrayBuffer> | null = null;
   private stream: MediaStream | null = null;
   private source: AudioNode | null = null;
@@ -139,6 +152,15 @@ export class MusicInput {
     a.minDecibels = -110;
     a.maxDecibels = -10;
     this.analyser = a;
+    const [hp1, hp2] = HIGHPASS_Q.map((q) => {
+      const f = this.ctx!.createBiquadFilter();
+      f.type = 'highpass';
+      f.frequency.value = MIN_HZ;
+      f.Q.value = q;
+      return f;
+    });
+    hp1.connect(hp2).connect(a);
+    this.input = hp1;
     this.spectrum = new Float32Array(a.frequencyBinCount);
     // Log-spaced band edges, in bins, for the bars and the centroid.
     const binHz = this.ctx.sampleRate / a.fftSize;
@@ -169,7 +191,7 @@ export class MusicInput {
   private attachMic(ctx: AudioContext, stream: MediaStream) {
     this.stream = stream;
     this.source = ctx.createMediaStreamSource(stream);
-    this.source.connect(this.analyser!); // not to the speakers: no feedback
+    this.source.connect(this.input!); // not to the speakers: no feedback
     this.stuckS = 0;
     this.zeroSince = null;
     const track = stream.getAudioTracks()[0];
@@ -206,6 +228,7 @@ export class MusicInput {
       if (stalled) {
         console.warn(`Snowflakes: the audio clock stopped at ${ctx.currentTime.toFixed(2)} s; starting a new audio context`);
         ctx.onstatechange = null;
+        this.input?.disconnect();
         this.analyser?.disconnect();
         void ctx.close().catch(() => {});
         this.ctx = null;
@@ -229,8 +252,8 @@ export class MusicInput {
     audio.crossOrigin = 'anonymous';
     this.audio = audio;
     const src = ctx.createMediaElementSource(audio);
-    src.connect(this.analyser!);
-    this.analyser!.connect(ctx.destination);
+    src.connect(this.input!);
+    src.connect(ctx.destination); // heard as it is: the high-pass is only for the analyser
     this.source = src;
     this.kind = 'file';
     this.title = file.name.replace(/\.[^.]+$/, '');
@@ -265,8 +288,10 @@ export class MusicInput {
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = null;
     this.source?.disconnect();
+    this.input?.disconnect(); // the second biquad is left with nothing feeding it
     this.analyser?.disconnect();
     this.source = null;
+    this.input = null;
     this.analyser = null;
     const was = this.kind;
     this.kind = null;
@@ -390,14 +415,17 @@ export class MusicInput {
     const mid = level(power(400, 2500));
     const treble = level(power(2500, MAX_HZ));
 
-    // Bands and the centroid (by band index, so on a log-frequency scale).
+    // The bars (tilted) and the centroid (untilted, by band index, so on a
+    // log-frequency scale).
     const bands = new Float32Array(BAND_COUNT);
     let wsum = 0;
     let csum = 0;
     for (let b = 0; b < BAND_COUNT; b++) {
-      bands[b] = sounding ? level(bandP[b]) : 0;
-      wsum += bands[b];
-      csum += bands[b] * b;
+      if (!sounding) continue;
+      bands[b] = level(bandP[b] * TILT[b]);
+      const v = level(bandP[b]);
+      wsum += v;
+      csum += v * b;
     }
     const brightness = wsum > 0 ? csum / wsum / (BAND_COUNT - 1) : 0.5;
 
