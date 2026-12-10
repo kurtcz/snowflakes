@@ -1015,7 +1015,7 @@ async function main() {
       (musicIn.active
         ? 'Growing from the sound: silence stops the flake, louder grows it faster (U).'
         : 'Pick the sound: the microphone or a song file from this device (U).') +
-      ' Treble makes the weather colder, bass warmer, loudness more humid, so loud passages branch and quiet ones stay plates';
+      ' Treble makes the weather warmer, bass colder, loudness more humid, so loud passages branch';
   };
   // The flake listening so far stops where the sound left it.
   const endListening = () => {

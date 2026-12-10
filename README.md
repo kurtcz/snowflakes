@@ -109,9 +109,9 @@ ends the listening, leaving the flake as far as it got. The sound is the only
 food: the flake grows while it hears sound and stops in silence (an adaptive
 noise floor decides which), and louder passages grow it faster. Each bucket of
 the weather path is paid for in heard sound and takes the loudness-weighted
-weather heard meanwhile: bright, trebly sound is cold, bassy sound warmer, and
-loudness raises the humidity, so choruses branch and quiet passages stay
-plates. The path goes into the link, which opens in the Snowflakes tab and
+weather heard meanwhile: bright, trebly sound is warmer, bassy sound cold
+(most songs grow on the cold side), and loudness raises the humidity, so
+choruses branch. The path goes into the link, which opens in the Snowflakes tab and
 regrows the flake without the audio. While it plays, a spectrum of bars sits
 beside the player keys, the camera turns, breathes in and out and drifts, and
 kicks on the beat. **Light** defaults to **On the beat**, which changes the

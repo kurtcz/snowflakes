@@ -39,7 +39,7 @@ export function musicHint(button: HTMLElement, mic: Choice, file: Choice): () =>
     'This tab plays no music of its own. Pick a sound and a snowflake grows from it: play music near the microphone, or open a song from this device.';
   const more = document.createElement('p');
   more.className = 'music-hint-more';
-  more.textContent = 'Treble makes the weather colder, bass warmer, loud passages branch. Source (U) changes it later.';
+  more.textContent = 'Treble makes the weather warmer, bass colder, loud passages branch. Source (U) changes it later.';
 
   const actions = document.createElement('div');
   actions.className = 'message-actions';
