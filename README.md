@@ -1,5 +1,7 @@
 # Snowflakes
 
+Source: https://github.com/kurtcz/snowflakes
+
 Endless, physically grown snowflakes. Every flake is grown on the GPU with the
 Gravner–Griffeath snow crystal model (hexagonal lattice: vapour diffusion,
 freezing, attachment, melting) and rendered as a thin, back-lit plate of ice.

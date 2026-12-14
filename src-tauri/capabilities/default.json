@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the page may call: save dialog, writing the chosen file, logging",
+  "description": "What the page may call: save dialog, writing the chosen file, logging, opening the repository page in the browser",
   "windows": [
     "main"
   ],
@@ -9,6 +9,10 @@
     "core:default",
     "dialog:allow-save",
     "fs:allow-write-file",
-    "log:default"
+    "log:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://github.com/kurtcz/snowflakes" }]
+    }
   ]
 }

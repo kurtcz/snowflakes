@@ -1,9 +1,13 @@
 // About: a small card above its button, styled like the drop-down menus,
-// naming the app, its version and its author. Closes on a click outside, Esc or resize.
+// naming the app, its version, its author and where its source is. Closes on a
+// click outside, Esc or resize.
 
 import { closeMenus } from './menu';
+import { native } from './platform';
 // The app's version, as the native builds carry it (bump it in tauri.conf.json).
 import { version } from '../src-tauri/tauri.conf.json';
+
+const REPO = 'https://github.com/kurtcz/snowflakes';
 
 export function about(button: HTMLButtonElement) {
   button.setAttribute('aria-haspopup', 'dialog');
@@ -43,8 +47,23 @@ export function about(button: HTMLButtonElement) {
     const blurb = document.createElement('p');
     blurb.textContent = 'Endless, physically grown snowflakes: no two alike.';
     const by = document.createElement('p');
-    by.textContent = '© 2026 Tomáš Němec';
-    card.append(title, ver, blurb, by);
+    by.textContent = '© 2026 Tomáš Němec · MIT licence';
+    const source = document.createElement('p');
+    const link = document.createElement('a');
+    link.href = REPO;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Source on GitHub';
+    // A webview opens no new windows: the native builds hand the link to the
+    // system browser.
+    if (native) {
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        void import('@tauri-apps/plugin-opener').then(({ openUrl }) => openUrl(REPO));
+      });
+    }
+    source.append(link);
+    card.append(title, ver, blurb, by, source);
     card.addEventListener('click', (e) => e.stopPropagation());
     document.body.append(card);
 

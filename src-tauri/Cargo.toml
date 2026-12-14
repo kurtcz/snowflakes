@@ -3,7 +3,7 @@ name = "snowflakes"
 version = "0.1.0"
 description = "Endless, physically grown snowflakes"
 license = "MIT"
-repository = ""
+repository = "https://github.com/kurtcz/snowflakes"
 edition = "2024"
 rust-version = "1.92"
 
@@ -24,3 +24,4 @@ tauri = { version = "2.13.0", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"

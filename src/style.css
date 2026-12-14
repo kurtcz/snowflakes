@@ -1961,6 +1961,9 @@ body.globe #hud {
   color: #b8c8d8;
   font-size: 0.9em;
 }
+.menu.about a {
+  color: #cfe0f0;
+}
 .menu.about p.version {
   color: #8a9cb0;
   font-size: 0.8em;

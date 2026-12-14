@@ -2,6 +2,7 @@
   "name": "snowflakes",
   "private": true,
   "license": "MIT",
+  "repository": "github:kurtcz/snowflakes",
   "version": "0.1.0",
   "type": "module",
   "scripts": {
@@ -23,6 +24,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-log": "^2.10.2",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "mp4-muxer": "^5.2.2"
   }
 }
