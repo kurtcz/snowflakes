@@ -2100,3 +2100,42 @@ body.calm #modes * {
 body.calm #view {
   cursor: none;
 }
+
+/* A message a shared link brought (src/message.ts): under the flake, in the
+   script of the pictures, fading in while the flake grows. Never in the way of a click. */
+#linked-message {
+  position: fixed;
+  left: 50%;
+  /* Just above the bars (--hud-h, set from src/message.ts), and low on the sky once they hide. */
+  bottom: calc(var(--hud-h, 120px) + 1.5vh);
+  transform: translateX(-50%);
+  transition: bottom 0.5s ease;
+  width: max-content;
+  max-width: min(86vw, 900px);
+  font: clamp(30px, 6.5vmin, 76px) / 1.12 'Great Vibes', 'Snell Roundhand', 'Apple Chancery', cursive;
+  color: #f7fbff;
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 0.22em rgba(0, 8, 20, 0.75), 0 0 0.22em rgba(0, 8, 20, 0.75);
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  z-index: 1;
+}
+body.calm #linked-message {
+  bottom: max(4vh, 14px, env(safe-area-inset-bottom));
+}
+#linked-message.ready {
+  animation: linked-message-in 2.4s ease-out 1.6s forwards;
+}
+@keyframes linked-message-in {
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #linked-message.ready {
+    animation-duration: 0.01s;
+  }
+}

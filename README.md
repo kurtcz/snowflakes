@@ -47,7 +47,15 @@ whatever the GPU; a flake still growing is recorded once it finishes. It
 carries the flake's own music (AAC, or Opus where AAC can't be encoded),
 rendered offline whether or not Sound is on. Needs
 WebCodecs (Chrome/Edge, Safari 16.4+, Firefox 130+) · **Share**: the system
-share sheet (with a PNG where supported), otherwise copies the link ·
+share sheet (with a PNG where supported), otherwise copies the link. The
+link carries the light the flake is shown in and the message set under Card
+(`#<flake>&l=dark&m=<text>`, the text's UTF-8 in base64url, all in the fragment
+so none of it reaches the server). Whoever opens it sees the flake in that light,
+and the message fade in under it as it grows, in the same script as on the
+pictures. Both belong to that link: neither is saved as the viewer's own, both
+go when they move on to another flake (Back brings them back), picking a light
+there keeps the viewer's pick, and resharing sends the light shown and the
+viewer's own message, or none. The flake's ID and Album links stay plain ·
 ← / → / **Back** or browser Back/Forward: walk through the flakes grown so far ·
 **Detail** (a menu): lattice size, Auto, Low (384), Medium (512), High (768) or Max
 (1024); regrows the current flake at the new size ·
@@ -55,7 +63,7 @@ L / **Light** (a menu; L steps through it): how the flake is lit, Photo (the see
 (bright ice on black) → Rheinberg (a coloured stop behind, a coloured ring
 light round it) → Frosted (lit through ground glass) → Glacier (clear ice with rounded,
 glassy edges against a pale blue sky). A setting, remembered,
-not part of the flake.
+not part of the flake; a shared link shows its flake in the sender's light (see Share).
 
 Auto is on for a plain visit, the screensaver use. Picking a flake to look at
 turns it off, so that flake stays on screen: opening or pasting a link (in a new tab or
@@ -265,7 +273,12 @@ a seed (`?globe=<hex>`, New snow for another).
 
 URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake, `?auto=1` cycle even from a link,
 `?sigma=0` disable noise (perfect symmetry), `?ringw=0.6` growth-ring height,
-`?light=photo|dark|rheinberg|frost|glacier` the lighting for this visit, `?rime=0.5` frozen droplets on the ice (0–1, from The Fall).
+`?light=photo|dark|rheinberg|frost|glacier` the lighting for this visit.
+After the flake in the hash, `&r=0.5` is its rime, frozen droplets on the ice
+(0–1, from The Fall). It is part of that flake: its share links, its copied ID
+and its Album entry keep it, the next flake has none (Back brings it back), and
+a branch regrows without it. Older `?rime=0.5#<flake>` links still open,
+rewritten to the hash form.
 
 ## Native apps (Tauri)
 

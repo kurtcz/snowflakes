@@ -64,7 +64,16 @@ import { about } from './about';
 import { autoHides, initIdle, mouse, setAutoHide, yielding } from './idle';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 import { prepareSoundCapture } from './audiorec';
-import { editMessage, getMessage, messageLabel, messageLayer, stampPNG } from './message';
+import {
+  editMessage,
+  getMessage,
+  messageLabel,
+  messageLayer,
+  decodeMessage,
+  messageParam,
+  showLinkedMessage,
+  stampPNG,
+} from './message';
 import { MusicInput, musicWeather, type MusicFrame } from './music';
 import { musicHint, rememberSoundPicked, soundPickedBefore } from './musichint';
 
@@ -133,9 +142,18 @@ async function main() {
   // A flake is its seed plus its lattice size: "#0e38eee1" grows at REFERENCE_N,
   // "#0e38eee1/512" at 512. A steered flake adds its weather path: "#0e38eee1~<path>",
   // and one that stopped short (a landing from The Fall) the buckets it grew: "~<path>.<k>".
-  type FlakeRef = { seed: number; n: number; path?: Code[]; size?: number };
+  // After the flake a link may add its rime (frozen droplets from The Fall, 0–1: part of
+  // the flake, so its own links keep it), then a shared link's light and message
+  // (src/message.ts), which belong to that link: "#<flake>&r=0.42&l=dark&m=<text>".
+  type FlakeRef = { seed: number; n: number; path?: Code[]; size?: number; rime?: number; light?: number; message?: string };
+  const clampRime = (r: number) => (Number.isFinite(r) && r > 0 ? Math.min(1, Math.round(r * 100) / 100) : undefined);
   const parseHash = (hash = location.hash.slice(1)): FlakeRef | null => {
-    const [idText, nText] = hash.split('/');
+    const [flakeText, ...extras] = hash.split('&');
+    const extra = new URLSearchParams(extras.join('&'));
+    const message = decodeMessage(extra.get('m'));
+    const lightAt = LIGHTS.findIndex((l) => l.key === extra.get('l'));
+    const rime = clampRime(Number(extra.get('r')));
+    const [idText, nText] = flakeText.split('/');
     const [seedText, pathText] = (idText ?? '').split('~');
     const seed = seedFromString(seedText ?? '');
     if (seed === null) return null;
@@ -145,9 +163,25 @@ async function main() {
     const n = Number(nText);
     const k = Number(sizeText);
     const size = path && Number.isInteger(k) && k >= 1 && k < BUCKETS ? k : undefined;
-    return { seed, n: nText && n > 0 ? clampN(n) : REFERENCE_N, path, size };
+    return {
+      seed,
+      n: nText && n > 0 ? clampN(n) : REFERENCE_N,
+      path,
+      size,
+      rime,
+      light: lightAt < 0 ? undefined : lightAt,
+      message: message || undefined,
+    };
   };
   const linked = prototype || musicMode ? null : parseHash(); // the music tab always grows a new flake
+  // Links from before rime moved into the fragment said "?rime=0.42#<flake>": the rime is that
+  // flake's, so it moves to the hash (the query would put it on every later flake of the visit).
+  if (query.has('rime') && !prototype) {
+    if (linked && linked.rime === undefined) linked.rime = clampRime(Number(query.get('rime')));
+    query.delete('rime');
+    const rest = query.toString();
+    history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
+  }
 
   // Lattice for new flakes: ?n= overrides the Detail setting; "auto" is measured.
   const queryN = query.has('n') ? clampN(Number(query.get('n')) || REFERENCE_N) : null;
@@ -194,7 +228,7 @@ async function main() {
   const ringOverride = query.has('ringw') ? Number(query.get('ringw')) : null;
   // Lighting mode (src/light.ts): a setting, not part of the flake. Rime comes from The Fall.
   let { light, random: randomLight } = loadLight(query);
-  let rime = Math.min(1, Math.max(0, Number(query.get('rime')) || 0));
+  let rime = 0; // the shown flake's: from its link, or The Fall's droplets
   let flying = false; // The Fall: the live flake is drawn as you, dark field over the sky
   let stepsPerFrame = 64;
   // Time limit (detail.ts): seconds of growing before the flake is stopped where it is.
@@ -365,8 +399,31 @@ async function main() {
     setUntil(0);
   };
 
-  const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[], size?: number) => {
+  // The light and the message a link brought with the flake shown; any other flake
+  // has neither, and gets the viewer's own light back (kept in ownLight meanwhile).
+  let linkedMessage = '';
+  let linkedLight: number | null = null;
+  let ownLight = light;
+  const applyLink = (f?: Pick<FlakeRef, 'light' | 'message'>) => {
+    linkedMessage = prototype ? '' : (f?.message ?? '');
+    showLinkedMessage(linkedMessage);
+    const l = prototype || music ? undefined : f?.light;
+    if (l !== undefined) {
+      if (linkedLight === null) ownLight = light;
+      light = linkedLight = l;
+      syncLight();
+    } else if (linkedLight !== null) {
+      light = ownLight;
+      linkedLight = null;
+      syncLight();
+    }
+  };
+  /** What the hash adds after the flake while a link's light or message is shown. */
+  const linkExtras = () => (linkedLight === null ? '' : `&l=${LIGHTS[linkedLight].key}`) + messageParam(linkedMessage);
+  const start = (seed: number, push: boolean, n = newFlakeN(), path?: Code[], size?: number, link?: Pick<FlakeRef, 'rime' | 'light' | 'message'>) => {
     flushHash();
+    rime = link?.rime ?? 0;
+    applyLink(link);
     if (n !== engine.n) engine.resize(n);
     settle = SETTLE_FRAMES;
     clearRewind();
@@ -375,7 +432,7 @@ async function main() {
     timedOut = false;
     hold = false;
     // Light: Random lights each new flake differently (the music's beat has its own changes).
-    if (randomLight && !prototype && !(music && beatLight)) {
+    if (randomLight && linkedLight === null && !prototype && !(music && beatLight)) {
       light = otherLight(light);
       syncLight();
     }
@@ -416,7 +473,7 @@ async function main() {
     }
     sound.reset(seed);
     if (puzzleMode || mapMode || globeMode) return; // the hash would give the answer away; the map and the globe keep their view there
-    const url = `${location.pathname}${location.search}#${flakeId()}`;
+    const url = `${location.pathname}${location.search}#${flakeRef()}${linkExtras()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
     syncBack();
@@ -428,6 +485,9 @@ async function main() {
     seedToString(recipe.seed) +
     (steer ? `~${encodePath(steer.codes)}${steer.size && steer.size < BUCKETS ? `.${steer.size}` : ''}` : '') +
     (engine.n === REFERENCE_N ? '' : `/${engine.n}`);
+  // The flake with its rime: what its links, the hash and the album keep (not file names).
+  const rimeParam = () => (rime > 0 && !flying ? `&r=${clampRime(rime)}` : '');
+  const flakeRef = () => flakeId() + rimeParam();
 
   // The address bar follows a live, steered flake at most every HASH_MS: each
   // committed bucket marks the hash due, and the frame loop writes it. It is
@@ -439,7 +499,7 @@ async function main() {
   const writeHash = () => {
     hashDue = 0;
     hashWritten = performance.now();
-    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeRef()}${linkExtras()}`);
   };
   const markHash = () => {
     if (!steer?.live) return writeHash();
@@ -611,8 +671,9 @@ async function main() {
     setUntil(0);
     phase = 'growing';
     phaseStart = performance.now();
-    // The old branch stays one Back away.
+    // The old branch stays one Back away; the new one grows in its own weather, without the old one's rime.
     flushHash();
+    rime = 0;
     history.pushState({ i: historyIndex() + 1 }, '', `${location.pathname}${location.search}#${flakeId()}`);
     syncBack();
   };
@@ -1278,14 +1339,23 @@ async function main() {
   const lightBtn = document.querySelector<HTMLButtonElement>('#light')!;
   const syncLight = () => {
     const beat = music && beatLight;
-    setLabel(lightBtn, 'Light', `: ${beat ? 'On the beat' : randomLight ? 'Random' : LIGHTS[light].label}`);
-    lightBtn.title = beat
+    setLabel(lightBtn, 'Light', `: ${beat ? 'On the beat' : randomLight && linkedLight === null ? 'Random' : LIGHTS[light].label}`);
+    lightBtn.title = linkedLight !== null
+      ? `${LIGHTS[light].label}, the light of the link: ${LIGHTS[light].title}. Your own light comes back with the next flake (L)`
+      : beat
       ? 'On the beat: the light changes on a beat every so often, and is not saved. Pick a light to keep one (L)'
       : `${randomLight ? `Random: a different light for each new flake, now ${LIGHTS[light].label}. ` : ''}${LIGHTS[light].title} (L)${music ? '. Pick On the beat to follow the music again' : ''}`;
     document.body.classList.toggle('bright', LIGHTS[light].key === 'frost' || LIGHTS[light].key === 'glacier');
   };
   syncLight();
+  // The viewer's own pick ends a link's light: it holds from here, is saved, and leaves the hash.
+  const dropLinkedLight = () => {
+    if (linkedLight === null) return;
+    linkedLight = null;
+    writeHash();
+  };
   const setLight = (i: number) => {
+    dropLinkedLight();
     light = i;
     randomLight = false;
     beatLight = false;
@@ -1293,6 +1363,7 @@ async function main() {
     syncLight();
   };
   const setRandomLight = () => {
+    dropLinkedLight();
     if (!randomLight || (music && beatLight)) light = otherLight(light); // picking it shows it at once
     randomLight = true;
     beatLight = false;
@@ -1393,7 +1464,13 @@ async function main() {
     if (prototype) return;
     const f = parseHash();
     const samePath = (f?.path ? encodePath(f.path) : '') === (steer ? encodePath(steer.codes) : '');
-    if (f === null || (f.seed === recipe.seed && f.n === engine.n && samePath && phase !== 'fadeOut')) return;
+    if (f === null) return;
+    if (f.seed === recipe.seed && f.n === engine.n && samePath && phase !== 'fadeOut') {
+      rime = f.rime ?? 0; // the same flake, its rime, light or message edited by hand
+      applyLink(f);
+      writeHash();
+      return;
+    }
     if (history.state === null) history.replaceState({ i: 0 }, '');
     syncBack();
     stopAuto();
@@ -1663,8 +1740,18 @@ async function main() {
         ...(via === 'save'
           ? [{ label: 'Image', hint: 'PNG', key: 'S', title: 'High-resolution still, 4096 px on the long side', select: () => void saveImage() }]
           : [
-              { label: 'Image', hint: 'and link', title: 'The picture, with a link that regrows this exact flake', select: () => void sharePicture(true) },
-              { label: 'Link only', title: 'A link that regrows this exact flake', select: () => void sharePicture(false) },
+              {
+                label: 'Image',
+                hint: 'and link',
+                title: `The picture, with a link that regrows this exact flake in this light${getMessage() ? ' and shows your message under it' : ''}`,
+                select: () => void sharePicture(true),
+              },
+              {
+                label: 'Link only',
+                hint: getMessage() ? 'with message' : undefined,
+                title: `A link that regrows this exact flake in this light${getMessage() ? ', your message written under it' : ''}`,
+                select: () => void sharePicture(false),
+              },
             ]),
         { heading: videoSupported() ? `Video of the growth (MP4${via === 'share' ? ', with the link' : ''})` : 'Video: not supported in this browser' },
         ...VIDEO_DURATIONS.map((d) => ({
@@ -1678,7 +1765,7 @@ async function main() {
         {
           label: getMessage() ? `“${messageLabel()}”` : 'Add a message…',
           hint: getMessage() ? 'edit' : undefined,
-          title: 'A greeting written under the flake on saved and shared pictures and videos',
+          title: 'A greeting written under the flake on saved and shared pictures and videos, and under it when a shared link is opened',
           // Done brings the menu back: the message is a step on the way to the picture.
           select: () => editMessage(btn, syncSave, () => openMenu[via]?.()),
         },
@@ -1734,9 +1821,18 @@ async function main() {
 
   // Share the link (it regrows this exact flake); where the platform accepts files,
   // the picture (or the video) goes with it.
+  /** A share link with the light shown and this device's message (not the ones a link brought). */
+  const withLinkExtras = (url: string) => {
+    const at = url.indexOf('#');
+    if (at < 0) return url;
+    return `${url.slice(0, at)}#${flakeRef()}&l=${LIGHTS[light].key}${messageParam()}`;
+  };
   const shareInfo = () => {
     flushHash();
-    const url = native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeId()}` : '') : mapMode ? shareLink(flakeId()) : location.href;
+    // The link carries this device's message (not one a link brought: that was someone else's).
+    const url = withLinkExtras(
+      native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeRef()}` : '') : mapMode ? shareLink(flakeRef()) : location.href,
+    );
     return { url, title: `Snowflake ${flakeId()}`, text: describeFlake() };
   };
   /**
@@ -1845,9 +1941,9 @@ async function main() {
   // The ID on the info line copies the flake's link (which regrows it).
   infoId.onclick = async (e) => {
     e.stopPropagation();
-    const url = shareLink(flakeId());
+    const url = shareLink(flakeRef());
     try {
-      await copyText(url || `#${flakeId()}`);
+      await copyText(url || `#${flakeRef()}`);
       toast(url ? 'Link copied' : 'Flake ID copied');
     } catch {
       toast(native ? 'Copying is not available here' : 'Copy the link from the address bar');
@@ -1875,7 +1971,7 @@ async function main() {
     native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${id}` : '') : `${location.origin}${location.pathname}#${id}`;
   // The pinnable flake: shown, grown and no longer being steered.
   const currentFlake = () =>
-    !parked && (phase === 'growing' || phase === 'holding') && engine.latestStats.done && !steer?.live ? flakeId() : null;
+    !parked && (phase === 'growing' || phase === 'holding') && engine.latestStats.done && !steer?.live ? flakeRef() : null;
   const journal = new Journal({
     current: currentFlake,
     grow(id) {
@@ -2192,7 +2288,7 @@ async function main() {
             recipe = steeredRecipe(recipe.seed, steer.codes);
             engine.setSteer(steerState(steer.codes, size), steerRingRadii(steer.codes));
             hud.setSteered(steer.codes);
-            history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeId()}`);
+            history.replaceState(history.state, '', `${location.pathname}${location.search}#${flakeRef()}`);
             if (engine.latestStats.done && phase === 'holding') return resolve();
             onGrown = resolve;
           }),
@@ -2201,9 +2297,9 @@ async function main() {
             rime = r;
             onGrown = resolve;
             parked = false;
-            pending = { seed, n: newFlakeN(), path: codes, size };
+            pending = { seed, n: newFlakeN(), path: codes, size, rime: clampRime(r) };
             if (!paused && phase !== 'fadeOut') return next();
-            start(seed, false, pending.n, codes, size);
+            start(seed, false, pending.n, codes, size, pending);
             pending = null;
             paused = false;
             phase = 'fadeIn';
@@ -2212,11 +2308,11 @@ async function main() {
         wind: (w) => sound.wind(w),
         picture: squarePicture,
         link: (seed, codes, r, size) =>
-          `${location.pathname}${r > 0 ? `?rime=${r}` : ''}#${seedToString(seed)}~${encodePath(codes)}${size && size < BUCKETS ? `.${size}` : ''}`,
+          `${location.pathname}#${seedToString(seed)}~${encodePath(codes)}${size && size < BUCKETS ? `.${size}` : ''}${r > 0 ? `&r=${clampRime(r)}` : ''}`,
       },
       query,
     );
-  } else if (linked) start(linked.seed, false, linked.n, linked.path, linked.size);
+  } else if (linked) start(linked.seed, false, linked.n, linked.path, linked.size, linked);
   else start(randomSeed(), false);
 
   // One frame of the visualizer: hear, pay for the path, move the camera and the light.
@@ -2394,7 +2490,7 @@ async function main() {
     } else if (phase === 'fadeOut') {
       fade = 1 - Math.min(1, t / FADE_MS);
       if (t >= FADE_MS && !parked) {
-        if (pending !== null) start(pending.seed, false, pending.n, pending.path, pending.size);
+        if (pending !== null) start(pending.seed, false, pending.n, pending.path, pending.size, pending);
         else start(randomSeed(), true);
         pending = null;
         phase = 'fadeIn';

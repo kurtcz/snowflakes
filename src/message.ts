@@ -22,14 +22,19 @@ try {
 
 export const getMessage = () => message;
 
-export function setMessage(text: string) {
-  message = text
+/** At most MAX_LINES trimmed lines and MAX_LEN characters, no control characters. */
+const tidy = (text: string) =>
+  text
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
     .split('\n')
     .map((l) => l.trim())
     .filter((l, i, all) => l || (i > 0 && i < all.length - 1))
     .slice(0, MAX_LINES)
     .join('\n')
     .slice(0, MAX_LEN);
+
+export function setMessage(text: string) {
+  message = tidy(text);
   try {
     if (message) localStorage.setItem(KEY, message);
     else localStorage.removeItem(KEY);
@@ -43,6 +48,60 @@ export const messageLabel = () => {
   const one = message.replace(/\n+/g, ' / ');
   return one.length > 22 ? `${one.slice(0, 21)}…` : one;
 };
+
+// A message travels in a share link's fragment, after the flake: "#<flake>&m=<text>",
+// the text's UTF-8 in base64url. The fragment never reaches the server, and the
+// greeting doesn't show in the link (no spoiler in a chat's preview line).
+
+/** The fragment part for a message ('' for none). */
+export function messageParam(text = message) {
+  if (!text) return '';
+  let bin = '';
+  for (const b of new TextEncoder().encode(text)) bin += String.fromCharCode(b);
+  return '&m=' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** The message a link's `m` carried, tidied ('' for none or a broken one). */
+export function decodeMessage(code: string | null) {
+  if (!code) return '';
+  try {
+    const bin = atob(code.replace(/-/g, '+').replace(/_/g, '/'));
+    return tidy(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * A message that came with a link, written under the flake on screen (in the
+ * same script as on pictures) while that flake is shown. It is the sender's:
+ * never kept as this device's message. Plain text only.
+ */
+let shown: HTMLDivElement | null = null;
+let hudWatch: ResizeObserver | null = null;
+export function showLinkedMessage(text: string) {
+  if (shown?.dataset.text === text) return;
+  shown?.remove();
+  shown = null;
+  hudWatch?.disconnect();
+  hudWatch = null;
+  if (!text) return;
+  const el = document.createElement('div');
+  el.id = 'linked-message';
+  el.setAttribute('role', 'note');
+  el.setAttribute('aria-label', 'Message from the sender');
+  el.dataset.text = text;
+  el.textContent = text;
+  document.body.append(el);
+  shown = el;
+  // Kept clear of the bars, whose height changes with the width and the wrapping.
+  const hud = document.querySelector<HTMLElement>('#hud');
+  if (hud) {
+    hudWatch = new ResizeObserver(() => el.style.setProperty('--hud-h', `${hud.offsetHeight}px`));
+    hudWatch.observe(hud);
+  }
+  void fontReady(text).then(() => el.classList.add('ready'));
+}
 
 /** Load the script's glyphs for this text (canvas text does not wait for web fonts). */
 async function fontReady(text: string) {
@@ -153,7 +212,7 @@ export function editMessage(button: HTMLButtonElement, onChange: () => void, bac
   const title = document.createElement('strong');
   title.textContent = 'Message';
   const blurb = document.createElement('p');
-  blurb.textContent = 'Written under the flake on saved and shared pictures and videos.';
+  blurb.textContent = 'Written under the flake on saved and shared pictures and videos, and shown with the flake when a shared link is opened.';
   const area = document.createElement('textarea');
   area.rows = 3;
   area.maxLength = MAX_LEN;

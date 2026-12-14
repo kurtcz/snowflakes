@@ -53,9 +53,9 @@ function load(): Entry[] {
 
 /** The weather path behind a flake's hash: the seed's walk, or the steered path. */
 export function pathOf(id: string): WeatherPoint[] {
-  const [seedText, pathText] = id.split('/')[0].split('~');
+  const [seedText, pathText] = id.split('&')[0].split('/')[0].split('~');
   const seed = seedFromString(seedText) ?? 0;
-  const codes = pathText ? decodePath(pathText) : null;
+  const codes = pathText ? decodePath(pathText.split('.')[0]) : null; // ".k": a landing that stopped short
   return codes ? padPath(codes).map(dequantize) : recipeFromSeed(seed).path;
 }
 
