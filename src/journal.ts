@@ -302,7 +302,12 @@ export class Journal {
       this.lastCard = { key, blob };
       const name = fileName(e);
       if (how === 'save' || !this.host.share) await this.host.save(blob, name);
-      else await this.host.share(blob, name, e.name || 'Snowflake', `${e.name || 'A snowflake'} · ${e.weather}`);
+      else {
+        // The text: its name and a link to tap (the card shows the weather, and the link only as print).
+        const link = this.host.link(e.id);
+        const title = e.name || 'Snowflake';
+        await this.host.share(blob, name, title, link ? `${title}\n${link}` : title);
+      }
     } catch (err) {
       if ((err as DOMException).name === 'NotAllowedError') this.host.toast('The card is ready: press Share card again');
       else this.host.toast(`No card: ${(err as Error).message ?? err}`);

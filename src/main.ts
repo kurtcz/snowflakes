@@ -1834,8 +1834,12 @@ async function main() {
     const url = withLinkExtras(
       native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeRef()}` : '') : mapMode ? shareLink(flakeRef()) : location.href,
     );
-    return { url, title: `Snowflake ${flakeId()}`, text: describeFlake() };
+    // No text beside the link: its preview shows the flake, the sender adds their own
+    // words, and a message stays a surprise until the card writes it in.
+    return { url, title: `Snowflake ${flakeId()}` };
   };
+  /** What a share sheet gets as text: the link, or the seed where there is none. */
+  const linkOrSeed = (url: string) => url || `#${flakeId()}`;
   /**
    * The Android app's share returns as soon as the sheet is up: wait until the page
    * is shown and focused again (the sheet closed), so Auto keeps the flake meanwhile.
@@ -1866,14 +1870,14 @@ async function main() {
     });
   /** Send an export with the link; where files can't be shared, keep it and copy the link. */
   const shareExport = async (blob: Blob, name: string): Promise<string | null> => {
-    const { url, title, text } = shareInfo();
+    const { url, title } = shareInfo();
     if (nativeShare) {
-      await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, { blob, name });
+      await nativeShare(title, linkOrSeed(url), { blob, name });
       await sheetClosed();
       return null;
     }
     const file = new File([blob], name, { type: blob.type || (name.endsWith('.mp4') ? 'video/mp4' : 'image/png') });
-    const data: ShareData = url ? { title, text, url, files: [file] } : { title, text: `${text} · #${flakeId()}`, files: [file] };
+    const data: ShareData = url ? { title, url, files: [file] } : { title, text: linkOrSeed(''), files: [file] };
     if (navigator.share && navigator.canShare?.(data)) {
       try {
         await navigator.share(data);
@@ -1891,15 +1895,15 @@ async function main() {
     }
   };
   const sharePicture = held(async (withPicture: boolean) => {
-    const { url, title, text } = shareInfo();
+    const { url, title } = shareInfo();
     shareBtn.disabled = true;
     try {
       if (nativeShare && !withPicture) {
-        await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`);
+        await nativeShare(title, linkOrSeed(url));
         await sheetClosed();
       } else if (nativeShare) {
         const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
-        await nativeShare(title, url ? `${text}\n${url}` : `${text} · #${flakeId()}`, {
+        await nativeShare(title, linkOrSeed(url), {
           blob,
           name: `snowflake-${flakeId().replace('/', '-')}.png`,
         });
@@ -1912,12 +1916,12 @@ async function main() {
         } catch (err) {
           // The PNG render can outlast the click's user activation: send the link alone.
           if ((err as DOMException).name === 'NotAllowedError' && navigator.share)
-            await navigator.share(url ? { title, text, url } : { title, text: `${text} · #${flakeId()}` });
+            await navigator.share(url ? { title, url } : { title, text: linkOrSeed('') });
           else throw err;
         }
       } else if (navigator.share) {
         try {
-          await navigator.share(url ? { title, text, url } : { title, text: `${text} · #${flakeId()}` });
+          await navigator.share(url ? { title, url } : { title, text: linkOrSeed('') });
         } catch (err) {
           if ((err as DOMException).name !== 'AbortError') throw err;
         }
