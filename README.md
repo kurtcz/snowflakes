@@ -1,5 +1,7 @@
 # Snowflakes
 
+**Try it in your browser: [snowflakes-4pl.pages.dev](https://snowflakes-4pl.pages.dev)**
+
 Source: https://github.com/kurtcz/snowflakes
 
 Endless, physically grown snowflakes. Every flake is grown on the GPU with the
