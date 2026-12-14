@@ -2131,8 +2131,8 @@ body.calm #view {
 body.calm #linked-message {
   bottom: max(4vh, 14px, env(safe-area-inset-bottom));
 }
-/* A shared card's line under the message, once it is in (src/idle.ts): a tap brings the
-   controls. The message moves up a line for it; both go with the bars' return. */
+/* A shared card's line under the message on a touch screen, once it is in (src/idle.ts):
+   a tap brings the controls. A caption, not a button: the tap goes through to the flake. The message moves up a line for it; both go with the bars' return. */
 body.calm.hinting #linked-message {
   bottom: calc(max(4vh, 14px, env(safe-area-inset-bottom)) + 30px);
 }
@@ -2141,12 +2141,10 @@ body.calm.hinting #linked-message {
   left: 50%;
   bottom: max(2vh, 10px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgba(20, 30, 45, 0.55);
   color: #cfe0f0;
   font-size: 13px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 6px rgba(0, 8, 20, 0.9);
   white-space: nowrap;
   pointer-events: none;
   user-select: none;

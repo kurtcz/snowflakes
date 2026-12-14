@@ -8,8 +8,9 @@
 // device (remembered); the tap and H still work.
 //
 // A shared card (a link with a light or a message) opens with the bars down: the
-// flake grows and the message fades in on a clear sky, and a line at the bottom
-// then says a tap brings the controls (src/main.ts calls land()).
+// flake grows and the message fades in on a clear sky; on a touch screen a line at
+// the bottom then says a tap brings the controls (a caption, not a button: the tap
+// goes through it to the flake). src/main.ts calls land().
 
 const IDLE_MS = 3000;
 const AUTO_HIDE_KEY = 'snowflakes.autoHide';
@@ -129,9 +130,11 @@ export function initIdle(busy: () => boolean, flake: Element) {
     void ready.then(() => {
       if (!carding || !body.classList.contains('calm')) return;
       carding = false;
+      // Only on touch: with a mouse, the move towards the line brings the bars up anyway.
+      if (mouse.matches) return;
       hint = document.createElement('div');
       hint.id = 'tap-hint';
-      hint.textContent = mouse.matches ? 'Click to make your own' : 'Tap to make your own';
+      hint.textContent = 'Tap to make your own';
       body.append(hint);
       body.classList.add('hinting');
       requestAnimationFrame(() => requestAnimationFrame(() => hint?.classList.add('show')));

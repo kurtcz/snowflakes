@@ -58,7 +58,7 @@ so none of it reaches the server). Whoever opens it sees the flake in that light
 and the message fade in under it as it grows, in the same script as on the
 pictures. A link with a light or a message opens with the bars down, on every
 device, so it reads as a card; once the message is in, a line at the bottom says
-a tap brings the controls. Both belong to that link: neither is saved as the viewer's own, both
+a tap brings the controls (on touch screens; with a mouse, moving it does). Both belong to that link: neither is saved as the viewer's own, both
 go when they move on to another flake (Back brings them back), picking a light
 there keeps the viewer's pick, and resharing sends the light shown and the
 viewer's own message, or none. The flake's ID and Album links stay plain ·
