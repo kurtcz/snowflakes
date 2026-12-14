@@ -571,3 +571,7 @@ registrars.
 **Flakeidoscope**, **Flakefinity** and **Flaketastic** are free everywhere
 checked: both app stores, Steam, and every domain above (Flaketastic checked
 on 2026-12-09).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

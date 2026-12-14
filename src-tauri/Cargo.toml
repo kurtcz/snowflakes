@@ -2,7 +2,7 @@
 name = "snowflakes"
 version = "0.1.0"
 description = "Endless, physically grown snowflakes"
-license = ""
+license = "MIT"
 repository = ""
 edition = "2024"
 rust-version = "1.92"
