@@ -2079,10 +2079,12 @@ body.calm #modes {
 body.calm #hud::before {
   transform: translateY(100%);
 }
+/* At least a screen's height: on a narrow screen #left sits above two rows of
+   buttons, and its own height and a margin would leave the weather diagram peeking. */
 body.calm #left,
 body.calm #controls,
 body.calm #info {
-  transform: translateY(calc(100% + 90px));
+  transform: translateY(max(calc(100% + 90px), 100vh));
 }
 /* #info goes up where it sits at the top right (see its rules above). */
 @media (min-width: 900px) {
@@ -2128,6 +2130,33 @@ body.calm #view {
 }
 body.calm #linked-message {
   bottom: max(4vh, 14px, env(safe-area-inset-bottom));
+}
+/* A shared card's line under the message, once it is in (src/idle.ts): a tap brings the
+   controls. The message moves up a line for it; both go with the bars' return. */
+body.calm.hinting #linked-message {
+  bottom: calc(max(4vh, 14px, env(safe-area-inset-bottom)) + 30px);
+}
+#tap-hint {
+  position: fixed;
+  left: 50%;
+  bottom: max(2vh, 10px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(20, 30, 45, 0.55);
+  color: #cfe0f0;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  z-index: 1;
+}
+#tap-hint.show {
+  opacity: 0.85;
+  transition-duration: 1.2s;
 }
 #linked-message.ready {
   animation: linked-message-in 2.4s ease-out 1.6s forwards;

@@ -42,7 +42,7 @@ home screen or install it from the browser, and it keeps working offline. The
 service worker is only registered in production builds; `npm run preview`
 serves the build locally.
 
-Space / click / **New**: next flake · **Auto**: cycle automatically ·
+Space / N / **New**: next flake · a tap or click on the flake hides or shows the bars (with a mouse they also slide away after 3 still seconds; H hides them until H again) · **Auto**: cycle automatically ·
 **Save** (a menu): S, a high-resolution PNG (4096 px long side); V, a video
 of the flake growing (MP4, 1920 px long side, 30 fps; 5, 10, 20 or 30 s, the
 last length chosen is remembered). The video is drawn off screen from the
@@ -56,7 +56,9 @@ link carries the light the flake is shown in and the message set under Card
 (`#<flake>&l=dark&m=<text>`, the text's UTF-8 in base64url, all in the fragment
 so none of it reaches the server). Whoever opens it sees the flake in that light,
 and the message fade in under it as it grows, in the same script as on the
-pictures. Both belong to that link: neither is saved as the viewer's own, both
+pictures. A link with a light or a message opens with the bars down, on every
+device, so it reads as a card; once the message is in, a line at the bottom says
+a tap brings the controls. Both belong to that link: neither is saved as the viewer's own, both
 go when they move on to another flake (Back brings them back), picking a light
 there keeps the viewer's pick, and resharing sends the light shown and the
 viewer's own message, or none. The flake's ID and Album links stay plain ·

@@ -61,7 +61,7 @@ import { LIGHTS, loadLight, otherLight, saveLight } from './light';
 import { closeMenus, dropdown, type MenuItem } from './menu';
 import { balanceRows } from './rows';
 import { about } from './about';
-import { autoHides, initIdle, mouse, setAutoHide, yielding } from './idle';
+import { autoHides, initIdle, land, mouse, setAutoHide, toggleBars, yielding } from './idle';
 import { VIDEO_DURATIONS, VIDEO_LONG_SIDE, encodeVideo, videoSupported } from './video';
 import { prepareSoundCapture } from './audiorec';
 import {
@@ -925,7 +925,7 @@ async function main() {
     syncBackbuffer();
     lookTouched = performance.now();
   };
-  let dragged = false; // the click that ends a drag or pinch doesn't start a new flake
+  let dragged = false; // the click that ends a drag or pinch doesn't toggle the bars
   if (lookable) {
     canvas.style.touchAction = 'none';
     canvas.addEventListener(
@@ -1007,7 +1007,7 @@ async function main() {
       if (e.key === '0' && !(e.target instanceof HTMLInputElement)) look.home = zoomedIn();
     });
   }
-  /** A click on the flake: back to the whole flake if zoomed or moved; false if there was nothing to undo. */
+  /** A click on the flake: back to the whole flake if zoomed or moved; false if there was nothing to undo (it toggles the bars). */
   const lookClick = () => {
     if (dragged) {
       dragged = false;
@@ -1319,15 +1319,15 @@ async function main() {
         syncDetail();
       },
     })),
-    // The bars slide away after a few still seconds with a mouse (idle.ts); without one they stay.
+    // The bars slide away after a few still seconds with a mouse (idle.ts); without one they stay until a tap.
     ...(mouse.matches && !prototype
       ? [
           { heading: 'Controls' },
           ...[true, false].map((on) => ({
             label: on ? 'Hide when idle' : 'Always show',
             title: on
-              ? 'Slide the bars away after 3 still seconds; they come back when the mouse moves (H hides them for good)'
-              : 'Keep the bars on screen (H still hides them)',
+              ? 'Slide the bars away after 3 still seconds; they come back when the mouse moves (a click on the flake hides or shows them, H hides them for good)'
+              : 'Keep the bars on screen (a click on the flake or H still hides them)',
             checked: autoHides() === on,
             select: () => setAutoHide(on),
           })),
@@ -1426,7 +1426,8 @@ async function main() {
   const diagram = document.querySelector('#nakaya')!;
   diagram.before(nowRow);
   nowRow.append(diagram, spectrum, document.querySelector('#transport')!);
-  canvas.addEventListener('click', () => !lookClick() && !prototype && !musicMode && next());
+  // A tap or click on the flake hides or shows the bars (src/idle.ts); a new flake is Next's or N's.
+  canvas.addEventListener('click', () => !lookClick() && !prototype && toggleBars());
   backBtn.onclick = (e) => {
     e.stopPropagation();
     flushHash();
@@ -1454,9 +1455,9 @@ async function main() {
       history.forward();
     }
   });
-  // While a flake is watched, the bars fade (with a mouse) or hide with H. Not
-  // in the prototypes, whose panels and controls are what they are for.
-  if (!prototype) initIdle(() => steering || document.body.classList.contains('journal-open'));
+  // While a flake is watched, the bars slide away (with a mouse), with a tap on the
+  // flake or with H. Not in the prototypes, whose panels and controls are what they are for.
+  if (!prototype) initIdle(() => steering || document.body.classList.contains('journal-open'), canvas);
   // Back/Forward, or a hand-edited hash: regrow that seed (exactly the same flake).
   // Music too: Back replays an earlier flake from the weather the song gave it.
   window.addEventListener('popstate', () => {
@@ -2312,8 +2313,21 @@ async function main() {
       },
       query,
     );
-  } else if (linked) start(linked.seed, false, linked.n, linked.path, linked.size, linked);
-  else start(randomSeed(), false);
+  } else if (linked) {
+    start(linked.seed, false, linked.n, linked.path, linked.size, linked);
+    // A shared card (a light or a message came with it) opens with the bars down, on
+    // every device; once the message has faded in (or a few seconds, for a light
+    // alone) a line says a tap brings the controls. A bare flake link opens as usual.
+    if (linked.message || linked.light !== undefined) {
+      const note = document.querySelector('#linked-message');
+      land(
+        Promise.race([
+          new Promise((done) => setTimeout(done, note ? 8000 : 3500)),
+          ...(note ? [new Promise((done) => note.addEventListener('animationend', done, { once: true }))] : []),
+        ]),
+      );
+    }
+  } else start(randomSeed(), false);
 
   // One frame of the visualizer: hear, pay for the path, move the camera and the light.
   const listenFrame = (now: number, dt: number, stats: Stats) => {

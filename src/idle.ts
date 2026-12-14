@@ -1,9 +1,15 @@
 // The bars get out of the way while the flake is watched, as a video player's
-// controls do: with a mouse, they slide off the screen after a few still seconds and come back
-// as soon as it moves or a key is pressed. H hides or shows them for good, for
-// a screenshot or a screen recording. Phones and tablets, with no mouse to
-// move, keep the bars up (H still works with a keyboard). Detail ▸ Controls ▸
-// Always show turns the sliding off on this device (remembered); H still works.
+// controls do. A tap or click on the flake hides or shows them, everywhere (a new
+// flake is Next's, or N's: a stray tap no longer throws the flake away). With a
+// mouse they also slide off the screen after a few still seconds and come back as
+// soon as it moves or a key is pressed; phones and tablets, with no mouse to move,
+// keep them up until a tap. H hides or shows them for good, for a screenshot or a
+// screen recording. Detail ▸ Controls ▸ Always show turns the sliding off on this
+// device (remembered); the tap and H still work.
+//
+// A shared card (a link with a light or a message) opens with the bars down: the
+// flake grows and the message fades in on a clear sky, and a line at the bottom
+// then says a tap brings the controls (src/main.ts calls land()).
 
 const IDLE_MS = 3000;
 const AUTO_HIDE_KEY = 'snowflakes.autoHide';
@@ -20,6 +26,12 @@ let autoHide = (() => {
 })();
 export const autoHides = () => autoHide;
 let onAutoHide = () => {};
+let toggle = () => {};
+let landing: (ready: Promise<unknown>) => void = () => {};
+/** A tap or click on the flake: the bars come up if they are down, and go if they are up. */
+export const toggleBars = () => toggle();
+/** A shared card opens with the bars down; mouse moves leave them down until `ready`, then a hint shows. */
+export const land = (ready: Promise<unknown>) => landing(ready);
 export function setAutoHide(on: boolean) {
   autoHide = on;
   try {
@@ -49,12 +61,32 @@ window.addEventListener(
 );
 window.addEventListener('keydown', (e) => !e.repeat && yieldFor(PRESS_MS), true);
 
-export function initIdle(busy: () => boolean) {
+// An open menu or dialog keeps the bars up (the album's stays in the page, hidden, when closed).
+const panelOpen = () => [...document.querySelectorAll<HTMLElement>('.menu, [role="dialog"]')].some((e) => e.offsetWidth > 0);
+
+/** `flake`: the canvas, whose taps and clicks toggle the bars (main.ts calls toggleBars) rather than wake them. */
+export function initIdle(busy: () => boolean, flake: Element) {
   const body = document.body;
   let held = false; // hidden with H: stays hidden until H again
   let timer = 0;
   let over = false; // the pointer is on a bar, a menu or a panel
+  // Hidden by a click: the mouse that clicked is still there, so its next small
+  // moves don't bring them straight back; a move of HUSH_PX from the click does.
+  let hushAt: [number, number] | null = null;
+  const HUSH_PX = 40;
+  let lastMouse: [number, number] | null = null; // where the mouse is (null after a touch press)
+  let carding = false; // a shared card is playing: mouse moves leave the bars down
+  let hint: HTMLDivElement | null = null;
+  let pressOpen = false; // a menu or dialog was open when this press began: the tap only closes it
 
+  const dropHint = () => {
+    const h = hint;
+    hint = null;
+    body.classList.remove('hinting');
+    if (!h) return;
+    h.classList.remove('show');
+    setTimeout(() => h.remove(), 400);
+  };
   const hide = () => {
     if (body.classList.contains('calm')) return;
     yieldFor(650); // the 0.6 s slide out, and a frame to spare
@@ -65,32 +97,81 @@ export function initIdle(busy: () => boolean) {
     if (!held && autoHide && mouse.matches) timer = window.setTimeout(tryHide, IDLE_MS);
   };
   const tryHide = () => {
-    // An open menu or dialog keeps them up (the album's stays in the page, hidden, when closed).
-    const open = [...document.querySelectorAll<HTMLElement>('.menu, [role="dialog"]')].some((e) => e.offsetWidth > 0);
-    if (over || busy() || open) schedule();
+    if (over || busy() || panelOpen()) schedule();
     else hide();
   };
   const wake = () => {
     if (held) return;
+    carding = false;
+    hushAt = null;
+    dropHint();
     if (body.classList.contains('calm')) {
       yieldFor(350); // the 0.3 s slide in
       body.classList.remove('calm');
     }
     schedule();
   };
+  toggle = () => {
+    if (pressOpen) return;
+    if (body.classList.contains('calm')) {
+      held = false;
+      wake();
+    } else if (!busy() && !panelOpen()) {
+      clearTimeout(timer);
+      hide();
+      hushAt = lastMouse;
+    }
+  };
+  landing = (ready) => {
+    carding = true;
+    clearTimeout(timer);
+    body.classList.add('calm'); // at once, no slide: the page opens this way
+    void ready.then(() => {
+      if (!carding || !body.classList.contains('calm')) return;
+      carding = false;
+      hint = document.createElement('div');
+      hint.id = 'tap-hint';
+      hint.textContent = mouse.matches ? 'Click to make your own' : 'Tap to make your own';
+      body.append(hint);
+      body.classList.add('hinting');
+      requestAnimationFrame(() => requestAnimationFrame(() => hint?.classList.add('show')));
+    });
+  };
 
   window.addEventListener('pointermove', (e) => {
     over = !!(e.target as Element | null)?.closest?.('#hud, #modes, .menu, #journal, [role="dialog"], .p-grip, .j-grip, #skypanel');
-    if (e.pointerType === 'mouse') wake();
+    if (e.pointerType !== 'mouse') return;
+    // Chrome sends a move at the same spot when the page changes under a still mouse
+    // (the hint appearing, a layout shift): only a real move wakes the bars.
+    const still = lastMouse?.[0] === e.clientX && lastMouse[1] === e.clientY;
+    lastMouse = [e.clientX, e.clientY];
+    if (still) return;
+    if (carding) return;
+    if (hushAt && Math.hypot(e.clientX - hushAt[0], e.clientY - hushAt[1]) < HUSH_PX) return;
+    wake();
   });
-  window.addEventListener('pointerdown', wake);
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      // Before the menus' own handlers, which close them on a press outside.
+      pressOpen = panelOpen();
+      lastMouse = e.pointerType === 'mouse' ? [e.clientX, e.clientY] : null;
+    },
+    true,
+  );
+  // A press anywhere but the flake brings the bars up (the flake's tap toggles them).
+  window.addEventListener('pointerdown', (e) => !flake.contains(e.target as Node) && wake());
   document.addEventListener('mouseleave', () => (over = false));
   window.addEventListener('keydown', (e) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     if (e.key === 'h' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
       held = !held;
       clearTimeout(timer);
-      if (held) hide();
+      if (held) {
+        carding = false;
+        dropHint();
+        hide();
+      }
       else wake();
       return;
     }
