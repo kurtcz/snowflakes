@@ -362,9 +362,12 @@ async function main() {
     acc.w > 0 ? { t: acc.t / acc.w, s: acc.s / acc.w } : musicWeather(mf);
 
   // The flake plays itself (src/sound.ts): the weather at a radius fraction picks each note.
-  // On by default in The Fall (the wind is half the feel) and in the apps; the web page
-  // stays quiet until asked, as browsers would hold the sound until a click anyway.
-  const sound = new FlakeSound({ defaultOn: fallMode || native });
+  // On by default in The Fall (the wind is half the feel), in the apps, and on a shared
+  // card (a light or a message came with it), where the first tap anywhere starts it;
+  // the web page otherwise stays quiet until asked, as browsers would hold the sound
+  // until a click anyway.
+  const sharedCard = !!linked && (!!linked.message || linked.light !== undefined);
+  const sound = new FlakeSound({ defaultOn: fallMode || native || sharedCard });
   sound.quiet = musicMode; // the flake's own notes would clash with the song (and feed back into a mic)
   const weatherAt = (f: number): WeatherPoint => {
     if (steer) return dequantize(padPath(steer.codes)[Math.min(BUCKETS - 1, Math.floor(f * BUCKETS))]);
