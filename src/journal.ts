@@ -5,7 +5,7 @@
 // diagram and the link, as one image.
 
 import { S_FULL, T_RANGE, recipeFromSeed, seedFromString, waterSaturation, type WeatherPoint } from './params';
-import { DOTS, decodePath, dequantize, padPath } from './steer';
+import { DOTS, decodePath, dequantize, encodePath, padPath } from './steer';
 import { hudNeed, PANEL_MAX, panelGrip } from './grip';
 
 const KEY = 'snowflakes.journal.v1';
@@ -42,10 +42,20 @@ export interface JournalHost {
   toast(msg: string): void;
 }
 
+/** A hash with its steered path in the form links use now (pins made before the short form). */
+function shortId(id: string): string {
+  return id.replace(/~([\w-]+)/, (all, path: string) => {
+    const codes = decodePath(path);
+    return codes ? `~${encodePath(codes)}` : all;
+  });
+}
+
 function load(): Entry[] {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? '[]');
-    return Array.isArray(v) ? v.filter((e) => e && typeof e.id === 'string') : [];
+    return Array.isArray(v)
+      ? v.filter((e) => e && typeof e.id === 'string').map((e: Entry) => ({ ...e, id: shortId(e.id) }))
+      : [];
   } catch {
     return [];
   }

@@ -191,28 +191,106 @@ export const padPath = (codes: Code[]): Code[] =>
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-export function encodePath(codes: Code[]): string {
-  const bytes = padPath(codes).flatMap((c) => [c >> 8, c & 255]);
+/** Bytes as unpadded base64url. */
+function toB64(bytes: number[]): string {
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const v = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    out += B64[(v >> 18) & 63] + B64[(v >> 12) & 63] + B64[(v >> 6) & 63] + B64[v & 63];
+    out += B64[(v >> 18) & 63] + B64[(v >> 12) & 63];
+    if (i + 1 < bytes.length) out += B64[(v >> 6) & 63];
+    if (i + 2 < bytes.length) out += B64[v & 63];
   }
-  return out; // 96 bytes: a multiple of 3, so no padding
+  return out;
 }
 
-export function decodePath(text: string): Code[] | null {
-  if (text.length !== (BUCKETS * 2 * 4) / 3) return null;
+/** Unpadded base64url as bytes, or null. */
+function fromB64(text: string): number[] | null {
+  if (text.length % 4 === 1) return null;
   const bytes: number[] = [];
   for (let i = 0; i < text.length; i += 4) {
+    const chunk = text.slice(i, i + 4);
     let v = 0;
     for (let j = 0; j < 4; j++) {
-      const k = B64.indexOf(text[i + j]);
+      const k = j < chunk.length ? B64.indexOf(chunk[j]) : 0;
       if (k < 0) return null;
       v = (v << 6) | k;
     }
-    bytes.push((v >> 16) & 255, (v >> 8) & 255, v & 255);
+    bytes.push((v >> 16) & 255);
+    if (chunk.length > 2) bytes.push((v >> 8) & 255);
+    if (chunk.length > 3) bytes.push(v & 255);
   }
+  return bytes;
+}
+
+// A path in a link, two forms. The full form: every point's two bytes (temperature,
+// humidity), always FULL_LEN letters. The short form, used whenever it is shorter
+// (so never FULL_LEN letters long: the length tells them apart): the first point's
+// two bytes, then for each next point one token:
+//   0x80 | (n - 1)   the point before, n more times (1–128)
+//   0x7f, t, s       a jump to (t, s)
+//   0–120            a small step: 11 · (dt + 5) + (ds + 5), dt and ds in −5…5
+// The points left at the end repeat the last one (as a path that stopped short does).
+const FULL_LEN = (BUCKETS * 2 * 4) / 3;
+const STEP = 5;
+const SPAN = 2 * STEP + 1;
+const JUMP = 0x7f;
+
+function encodeShort(codes: Code[]): number[] {
+  let last = codes.length;
+  while (last > 1 && codes[last - 1] === codes[last - 2]) last--; // the repeats at the end are implied
+  const bytes = [codes[0] >> 8, codes[0] & 255];
+  for (let i = 1; i < last; ) {
+    let n = 0;
+    while (i + n < last && n < 128 && codes[i + n] === codes[i - 1]) n++;
+    if (n) {
+      bytes.push(0x80 | (n - 1));
+      i += n;
+      continue;
+    }
+    const dt = (codes[i] >> 8) - (codes[i - 1] >> 8);
+    const ds = (codes[i] & 255) - (codes[i - 1] & 255);
+    if (Math.abs(dt) <= STEP && Math.abs(ds) <= STEP) bytes.push(SPAN * (dt + STEP) + ds + STEP);
+    else bytes.push(JUMP, codes[i] >> 8, codes[i] & 255);
+    i++;
+  }
+  return bytes;
+}
+
+function decodeShort(bytes: number[]): Code[] | null {
+  if (bytes.length < 2) return null;
+  const codes: Code[] = [(bytes[0] << 8) | bytes[1]];
+  for (let i = 2; i < bytes.length; ) {
+    const b = bytes[i++];
+    const prev = codes[codes.length - 1];
+    if (b & 0x80) {
+      for (let n = (b & 0x7f) + 1; n > 0; n--) codes.push(prev);
+    } else if (b === JUMP) {
+      if (i + 2 > bytes.length) return null;
+      codes.push((bytes[i] << 8) | bytes[i + 1]);
+      i += 2;
+    } else if (b < SPAN * SPAN) {
+      const t = (prev >> 8) + Math.floor(b / SPAN) - STEP;
+      const s = (prev & 255) + (b % SPAN) - STEP;
+      if (t < 0 || t > 255 || s < 0 || s > 255) return null;
+      codes.push((t << 8) | s);
+    } else return null;
+    if (codes.length > BUCKETS) return null;
+  }
+  return padPath(codes);
+}
+
+/** The path for a link: the short form, or the full one where that is no longer. */
+export function encodePath(codes: Code[]): string {
+  const full = padPath(codes);
+  const short = toB64(encodeShort(full));
+  return short.length < FULL_LEN ? short : toB64(full.flatMap((c) => [c >> 8, c & 255]));
+}
+
+/** A link's path, in either form, or null. */
+export function decodePath(text: string): Code[] | null {
+  const bytes = fromB64(text);
+  if (!bytes) return null;
+  if (text.length !== FULL_LEN) return decodeShort(bytes);
   const codes: Code[] = [];
   for (let i = 0; i < BUCKETS; i++) codes.push((bytes[i * 2] << 8) | bytes[i * 2 + 1]);
   return codes;
