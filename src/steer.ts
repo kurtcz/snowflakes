@@ -56,17 +56,22 @@ const TOP = SHAPES.length - 1;
 /**
  * The dots on the pad and the journal card: each shape where it typically
  * grows, plus the warm plate region near −2 °C, which grows plates when the air
- * is near water saturation and dendrites well above it. Kept apart from SHAPES,
- * whose points also place Today's flake letters.
+ * is near water saturation and dendrites well above it, and the column band's
+ * crystals (src/column.ts grows them, not the lattice; a capped column is a
+ * path, column weather then plate weather, so it has no dot). Kept apart from
+ * SHAPES, whose points also place Today's flake letters.
  */
-export const DOTS: readonly { label: string; at: WeatherPoint }[] = [
+export const DOTS: readonly { label: string; at: WeatherPoint; column?: boolean }[] = [
   ...SHAPES,
   { label: 'Hexagonal plate', at: { t: -2, s: 0.06 / S_FULL } },
   { label: 'Stellar dendrite', at: { t: -2, s: 0.16 / S_FULL } },
+  { label: 'Needle', at: { t: -6, s: 0.85 }, column: true },
+  { label: 'Hollow column', at: { t: -8, s: 0.7 }, column: true },
+  { label: 'Solid column', at: { t: -6.5, s: 0.3 }, column: true },
 ];
 
-/** The warm band where real crystals grow as columns and needles, which a 2D lattice cannot. */
-export const COLUMN_BAND = [-9, -4] as const;
+/** The warm band where crystals grow as columns and needles (src/column.ts, not the lattice): its habit turns at −4.0 and −9.7 °C. */
+export const COLUMN_BAND = [-10, -4] as const;
 
 /**
  * How far up the ladder the weather puts a flake (0 = hexagonal plate, 5 = fern),

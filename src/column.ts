@@ -1,88 +1,90 @@
-// Columns, a prototype: the crystals the 2D lattice cannot grow. Between −4 and
-// −9 °C real snow grows along its c-axis into columns and needles, hollow at the
-// ends when the air is humid; one that then falls into plate weather grows a
-// plate on each end, a capped column.
+// Columns: the crystals the 2D lattice cannot grow. Between −4 and −10 °C real
+// snow grows along its c-axis into columns and needles, hollow at the ends when
+// the air is above water saturation; one that then falls into plate weather
+// grows a plate on each end, a capped column.
 //
 // The flake here is two models, not a 3D lattice:
 //  - Its outline seen from the side: a hexagonal core of inradius a and half
 //    height c, from two growth rates per weather point (c-axis and a-axis,
-//    their ratio after Libbrecht's growth data), integrated along the path.
-//    Humid column weather hollows the ends; plate weather after a column grows
-//    caps on them, the end edges taking the vapour (the Berg effect).
-//  - Its plates' outline seen from above: grown on the app's 2D lattice from
-//    the plate part of the path, read back, and turned into a distance field.
+//    their ratio a curve fitted after Libbrecht's morphology diagram),
+//    integrated along the path. Humid column weather hollows the ends; plate
+//    weather after a column grows caps on them, the end edges taking the vapour
+//    (the Berg effect), one cap usually ahead of the other.
+//  - Its plates' outline seen from above: the lattice's own flake, read back and
+//    turned into a distance field. In the main app that is the flake grown from
+//    the whole path (its centre, grown in column weather, is the column's end
+//    face; the rest is the cap).
 // The two are joined in a fragment shader that ray-marches the ice (an SDF),
-// refracting the backlight through it, so it runs where WebGL2 does.
+// refracting the app's own backdrop through it, so it runs where WebGL2 does.
+// Used by the main app for steered paths that grow columns (src/main.ts) and by
+// the morphology map for its column-band cells (src/map.ts).
 
-import { mulberry32, randomSeed, seedFromString, seedToString, type WeatherPoint } from './params';
-import { BUCKETS, quantize, regimeLabel, shapeAt, type Code } from './steer';
-
-export interface ColumnHost {
-  /** Grows a steered flake on the lattice at n² and returns its state (attach, b, c, d per cell). */
-  grow(codes: Code[], n: number): Promise<{ state: Float32Array; n: number }>;
-  backend: string;
-}
+import { mulberry32, waterSaturation, type WeatherPoint } from './params';
+import { BUCKETS, dequantize, padPath, regimeLabel, shapeAt, type Code } from './steer';
 
 /** A stretch of the fall: the weather and how long the crystal spent in it. */
 export interface Leg extends WeatherPoint {
   len: number;
 }
 
-const PRESETS: { key: string; label: string; legs: Leg[] }[] = [
-  { key: 'needle', label: 'Needle (−5 °C, humid)', legs: [{ t: -5.5, s: 0.9, len: 1 }] },
-  { key: 'column', label: 'Solid column (−7 °C, dry)', legs: [{ t: -7, s: 0.3, len: 1 }] },
-  { key: 'hollow', label: 'Hollow column (−7 °C)', legs: [{ t: -7.5, s: 0.6, len: 1 }] },
-  { key: 'capped', label: 'Capped column (−6 → −14 °C)', legs: [{ t: -6, s: 0.45, len: 1 }, { t: -14, s: 0.55, len: 0.8 }] },
-  { key: 'capped-star', label: 'Capped with stars (−7 → −15 °C)', legs: [{ t: -7, s: 0.55, len: 1 }, { t: -15, s: 0.85, len: 0.9 }] },
-  { key: 'thick', label: 'Thick plate (−11 °C, dry)', legs: [{ t: -11, s: 0.25, len: 1 }] },
-  { key: 'plate', label: 'Thin plate (−15 °C)', legs: [{ t: -15, s: 0.7, len: 1 }] },
-];
-
 // ---------------------------------------------------------------- growth model
 
 const gauss = (x: number, m: number, sd: number) => Math.exp(-(((x - m) / sd) ** 2));
-
-/**
- * ln(c-axis rate / a-axis rate) at a weather point: columns near −6 °C, thin
- * plates near −15 °C, thick plates near −2 and −10 °C (where the habit flips).
- * Humid air sharpens the habit (needles, thin plates); dry air keeps it compact.
- */
-export function habit(w: WeatherPoint): number {
-  const plates = w.t > -15 ? gauss(w.t, -15, 3.4) : gauss(w.t, -15, 5);
-  const base = 1.9 * gauss(w.t, -5.8, 2.1) - 2.6 * plates - 1.1 * gauss(w.t, -1.6, 1.3) + 0.15;
-  return base * (0.45 + 0.85 * w.s);
-}
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
 
+/** Vapour beyond water saturation, on the pad's scale: where clouds hold droplets, needles and hollow ends grow. */
+const aboveWater = (w: WeatherPoint) => w.s - waterSaturation(w.t);
+
+/**
+ * ln(c-axis rate / a-axis rate) at a weather point: columns between −4 and
+ * −10 °C, strongest near −6 °C; thin plates near −15 °C; thick plates near
+ * −2 °C and around the two edges, where the habit flips. Fitted so it changes
+ * sign at −4.0 and −9.7 °C, after the Nakaya diagram as Libbrecht draws it.
+ * Air above water saturation sharpens columns into needles; drier air keeps
+ * them short and solid. Humid air thins plates too.
+ */
+export function habit(w: WeatherPoint): number {
+  const plates = w.t > -15 ? gauss(w.t, -15, 3.4) : gauss(w.t, -15, 5);
+  const base = 1.9 * gauss(w.t, -6.2, 2.0) - 2.6 * plates - 2.0 * gauss(w.t, -2.4, 1.6) + 0.15;
+  return base > 0 ? base * (0.5 + 0.8 * smooth(-0.25, 0.3, aboveWater(w))) : base * (0.45 + 0.85 * w.s);
+}
+
 export interface Crystal {
   a: number; // core inradius
   c: number; // core half height
   hollow: number; // depth of the hollow at each end
   capped: boolean;
-  capR: number; // cap inradius
+  capR: number; // the larger cap's inradius
   capT: number; // cap thickness
   plateFrom: number; // core inradius when plate weather began (-1: never)
+  capAt: number; // progress (0–1) when the caps began (-1: never)
+  plateAt: number; // progress (0–1) when plate weather began on an uncapped crystal (-1: never)
 }
 
-const STEPS = 600;
+const STEPS = 960; // 20 per bucket of a steered path
+/** The share of the fall before the crystal's shape counts: the seed crystal is as tall as it is wide. */
+export const SETTLED = 0.05;
 
 /** The crystal after `progress` (0–1) of its fall along `legs`. */
 export function growColumn(legs: Leg[], progress = 1): Crystal {
-  const x: Crystal = { a: 0.01, c: 0.01, hollow: 0, capped: false, capR: 0, capT: 0, plateFrom: -1 };
+  const x: Crystal = { a: 0.01, c: 0.01, hollow: 0, capped: false, capR: 0, capT: 0, plateFrom: -1, capAt: -1, plateAt: -1 };
   const total = legs.reduce((s, l) => s + l.len, 0);
-  const until = Math.round(STEPS * progress);
+  const until = Math.round(STEPS * Math.min(1, Math.max(0, progress)));
   let step = 0;
+  let along = 0;
   for (const leg of legs) {
-    const n = Math.round((STEPS * leg.len) / total);
+    along += leg.len;
+    const end = Math.round((STEPS * along) / total);
     const L = habit(leg);
     const g = (0.4 + leg.s) / STEPS; // more vapour, faster growth
     const vc = g * Math.exp(L / 2);
     const va = g * Math.exp(-L / 2);
-    for (let i = 0; i < n && step < until; i++, step++) {
+    const hollowing = smooth(-0.1, 0.2, aboveWater(leg));
+    for (; step < end && step < until; step++) {
       if (x.capped || (L < 0 && x.c > 1.6 * x.a)) {
         // A tall column in plate weather: its end edges stick out into the
         // vapour and grow a thin plate each; the shaded middle barely grows.
@@ -90,6 +92,7 @@ export function growColumn(legs: Leg[], progress = 1): Crystal {
           x.capped = true;
           x.capR = x.a;
           x.capT = 0.06 * x.a;
+          x.capAt = step / STEPS;
         }
         x.capR += va * (L < 0 ? 1.6 : 0.5);
         x.capT += vc * (L < 0 ? 0.4 : 1);
@@ -99,14 +102,23 @@ export function growColumn(legs: Leg[], progress = 1): Crystal {
         // Plates thicken far less than the habit ratio alone says: a real one
         // 2 mm across is 10–20 µm thick, its branches thinner still.
         x.c += vc * (L < 0 ? 0.3 : 1);
-        // Fast c-axis growth in humid air outruns the middle of the end faces.
-        if (L > 0.4) x.hollow = Math.min(0.85 * x.c, x.hollow + vc * 0.95 * smooth(0.4, 0.85, leg.s));
-        if (L < 0 && x.plateFrom < 0) x.plateFrom = x.a;
+        // Fast c-axis growth in air above water saturation outruns the middle of the end faces.
+        if (L > 0.4) x.hollow = Math.min(0.85 * x.c, x.hollow + vc * 0.95 * hollowing);
+        // End faces textured by the lattice only where a column met plate
+        // weather: a plate that later thickened into a column keeps a plain
+        // hexagonal section (its arms would make a star-shaped prism).
+        if (L < 0 && x.plateFrom < 0 && step >= SETTLED * STEPS && x.c > 0.8 * x.a) {
+          x.plateFrom = x.a;
+          x.plateAt = step / STEPS;
+        }
       }
     }
   }
   return x;
 }
+
+/** Whether a crystal is drawn as a column (or capped column) rather than as the lattice's plate. */
+export const columnar = (x: Crystal) => x.capped || x.c > 0.8 * x.a;
 
 /** The name a field guide would give it. */
 export function describe(x: Crystal, legs: Leg[]): string {
@@ -120,28 +132,21 @@ export function describe(x: Crystal, legs: Leg[]): string {
   return regimeLabel(shapeAt(last));
 }
 
-/** The part of the path that grows plates, as a steered lattice path (null: none). */
-function plateCodes(legs: Leg[]): Code[] | null {
-  const plates = legs.filter((l) => habit(l) < 0);
-  if (!plates.length) return null;
-  const total = plates.reduce((s, l) => s + l.len * (0.4 + l.s), 0);
-  const codes: Code[] = [];
-  let at = 0;
-  for (const l of plates) {
-    at += (l.len * (0.4 + l.s)) / total;
-    while (codes.length < Math.round(at * BUCKETS)) codes.push(quantize(l));
-  }
-  while (codes.length < BUCKETS) codes.push(quantize(plates[plates.length - 1]));
-  return codes;
+/**
+ * The column a constant weather grows (a morphology-map cell), or null where
+ * it grows a plate. Constant weather never caps a column or spreads a plate on
+ * one, so the crystal needs nothing from the lattice.
+ */
+export function constantColumn(code: Code): Crystal | null {
+  const x = growColumn([{ ...dequantize(code), len: 1 }]);
+  return columnar(x) ? x : null;
 }
 
-/** A random fall that mostly passes through the column band. */
-function randomLegs(seed: number): Leg[] {
-  const rand = mulberry32(seed ^ 0xc01);
-  const legs: Leg[] = [{ t: -9 + rand() * 5, s: 0.25 + rand() * 0.7, len: 1 }];
-  if (rand() < 0.6) legs.push({ t: -12 - rand() * 8, s: 0.3 + rand() * 0.65, len: 0.5 + rand() * 0.6 });
-  return legs;
-}
+/** A steered path as legs, one bucket each: the first `size` buckets (a landing), else all, the rest of a live path held at its last point. */
+export const legsFromCodes = (codes: Code[], size?: number): Leg[] =>
+  padPath(codes)
+    .slice(0, size && size < BUCKETS ? size : BUCKETS)
+    .map((c) => ({ ...dequantize(c), len: 1 }));
 
 // ---------------------------------------------------------------- plate field
 
@@ -265,27 +270,134 @@ function blur(a: Float32Array, tmp: Float32Array, r: number) {
     }
 }
 
+
+/** The hex radius (cells) the lattice had reached by `step` (Infinity: all of it). */
+function reachedAt(p: PlateField, step: number): number {
+  if (!Number.isFinite(step)) return p.rc;
+  let d = 0;
+  while (d + 1 <= p.rc && p.firstAt[d + 1] <= step) d++;
+  return Math.max(1, d);
+}
+
 // ---------------------------------------------------------------- renderer
 
 const VERT = `#version 300 es
 in vec2 pos;
-out vec2 uv;
-void main() { uv = pos; gl_Position = vec4(pos, 0.0, 1.0); }`;
+void main() { gl_Position = vec4(pos, 0.0, 1.0); }`;
 
+// The backdrop is the app's own (shade.glsl's background(), in every light), so
+// a column sits in the same picture a plate would. Straight-through rays see the
+// backdrop behind them; rays the ice bends far off axis see the room around it,
+// which each light makes different: dark in the photograph, a bright ring in
+// dark field, the ring's colour in Rheinberg, grey under the frosted pane, sun
+// on one side under the glacier sky. The film after it is post.glsl's.
 const FRAG = `#version 300 es
 precision highp float;
-in vec2 uv;
 out vec4 color;
 uniform vec2 res;
 uniform mat3 cam;      // camera to world
 uniform float dist;    // camera distance
-uniform float bound;   // bounding sphere radius
+uniform float bound;   // the framed crystal's bounding radius (the scale of everything)
+uniform float reach;   // the crystal as grown so far: the sphere the rays march in
 uniform vec4 core;     // a, c, hollow depth, plate texture on the core (0/1)
 uniform vec4 cap;      // on, cap inradius, cap thickness, plate texture on the caps (0/1)
-uniform vec4 plate;    // texture's plate inradius (final), core inradius where the plate starts, hue, time
+uniform vec4 pmap;     // the plate's outer and inner inradius (world), the same two on the lattice (cells)
+uniform vec4 look;     // hue, seed, bokeh, light
+uniform vec4 film;     // time, fade, grain, the texture's lattice circumradius (cells)
+uniform vec4 frame;    // centre (screen units), zoom, the smaller cap's scale
 uniform sampler2D sdf;
 
 const float EXT = ${EXTENT.toFixed(3)};
+#define HUE look.x
+#define SEED look.y
+#define BOKEH look.z
+
+int lightMode() { return int(look.w + 0.5); }
+
+vec3 hueRot(vec3 c, float a) {
+  vec3 k = vec3(0.57735);
+  float ca = cos(a);
+  return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
+}
+float hash1(float x) { return fract(sin(x * 12.9898 + SEED * 0.0137) * 43758.5453); }
+float hash2(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+vec3 bokeh(vec2 q) {
+  vec3 c = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    vec2 centre = vec2(hash1(fi * 3.1) * 3.6 - 1.8, hash1(fi * 5.7 + 1.0) * 2.4 - 1.2);
+    float rad = 0.06 + 0.16 * hash1(fi * 7.3 + 2.0);
+    float d = length(q - centre) / rad;
+    float disc = 1.0 - smoothstep(0.88, 1.0, d);
+    float rim = smoothstep(0.6, 0.97, d) * disc;
+    vec3 tint = mix(vec3(0.35, 0.6, 1.0), vec3(1.0, 0.75, 0.45), hash1(fi * 11.1 + 3.0));
+    float lum = 0.02 + 0.05 * hash1(fi * 13.7 + 4.0);
+    c += tint * lum * (disc * 0.7 + rim * 0.6);
+  }
+  return c;
+}
+vec3 glacierSkyD(vec2 q) {
+  float t = clamp(0.5 + 0.2 * (q.x + q.y), 0.0, 1.0);
+  return mix(hueRot(vec3(0.25, 0.44, 0.54), HUE * 0.08), hueRot(vec3(0.64, 0.83, 0.89), HUE * 0.08), t);
+}
+vec3 toScene(vec3 d) {
+  vec3 t = pow(clamp(d, vec3(0.0), vec3(0.97)), vec3(1.1));
+  return t / (1.0 - 0.6 * t);
+}
+vec3 stopColour() { return hueRot(vec3(0.02, 0.08, 0.26), HUE * 0.5); }
+vec3 ringColour() { return hueRot(vec3(1.0, 0.58, 0.16), HUE * 0.5); }
+
+vec3 backdrop(vec2 q) {
+  int mode = lightMode();
+  if (mode == 4) return toScene(glacierSkyD(q));
+  if (mode == 1) return vec3(0.0015, 0.002, 0.004) + bokeh(q) * BOKEH * 0.12;
+  if (mode == 2) return stopColour() * (0.35 + 0.65 * exp(-dot(q, q) * 0.4)) + bokeh(q) * BOKEH * 0.25;
+  if (mode == 3) {
+    float frost = 0.6 * noise(q * 9.0) + 0.3 * noise(q * 23.0 + 5.0) + 0.1 * noise(q * 61.0 + 9.0);
+    vec2 g = q - vec2(-0.3, 0.35);
+    return vec3(0.78, 0.82, 0.87) * (0.75 + 0.45 * exp(-dot(g, g) * 0.45)) * (0.9 + 0.2 * frost);
+  }
+  vec2 a = q - vec2(-0.18, 0.22);
+  vec2 b = q - vec2(0.95, -0.85);
+  vec2 d = q - vec2(-1.0, -0.7);
+  vec3 c = vec3(0.004, 0.010, 0.025);
+  c += vec3(0.06, 0.20, 0.42) * exp(-dot(a, a) * 1.1);
+  c += vec3(0.55, 0.26, 0.08) * exp(-dot(b, b) * 1.6) * 0.55;
+  c += vec3(0.05, 0.32, 0.30) * exp(-dot(d, d) * 2.0) * 0.45;
+  c += bokeh(q) * BOKEH;
+  return max(hueRot(c, HUE), vec3(0.0));
+}
+
+// The light from world direction d.
+vec3 env(vec3 dWorld) {
+  vec3 d = transpose(cam) * dWorld; // camera space, z forward
+  int mode = lightMode();
+  float k = 0.32 * frame.z;
+  vec3 bg = vec3(0.0);
+  float o = 1.0;
+  if (d.z > 0.05) {
+    vec2 tau = d.xy / d.z;
+    o = smoothstep(0.42, 0.8, length(tau));
+    bg = backdrop(tau / k);
+  }
+  vec3 room;
+  if (mode == 1) room = vec3(0.80, 0.88, 1.0) * 0.8;
+  else if (mode == 2) room = ringColour() * 0.85;
+  else if (mode == 3) room = vec3(0.33, 0.43, 0.57) * 0.75;
+  else if (mode == 4) {
+    float sun = smoothstep(-0.2, 0.8, dot(normalize(d.xy + 1e-5), normalize(vec2(-0.5, 0.87))));
+    room = mix(toScene(glacierSkyD(vec2(-1.0))) * 0.45, vec3(1.05), sun);
+  } else room = hueRot(vec3(0.09, 0.15, 0.26), HUE);
+  // A key light up on the left, in front: glints on the faces turned to it.
+  room += vec3(1.0) * pow(max(dot(d, normalize(vec3(-0.45, 0.55, -0.7))), 0.0), 60.0) * 2.5;
+  return mix(bg, room, o);
+}
 
 // Hexagon of inradius r, corners on the x axis.
 float hex2(vec2 p, float r) {
@@ -295,20 +407,41 @@ float hex2(vec2 p, float r) {
   p -= vec2(clamp(p.x, -k.z * r, k.z * r), r);
   return length(p) * sign(p.y);
 }
+// The inradius of the hexagon through p.
+float hexIn(vec2 p) {
+  p = abs(p);
+  return max(p.y, 0.8660254 * p.x + 0.5 * p.y);
+}
 
-// The lattice's plate, scaled so its hexagon has inradius plate.x.
-float plate2(vec2 p) {
-  float circ = plate.x / 0.8660254;
-  vec2 t = p / circ / (2.0 * EXT) + 0.5;
-  float d = texture(sdf, t).r * circ;
-  return max(d, hex2(p, plate.x * 1.02));
+// The lattice's plate, laid on the crystal: its ring at the inner inradius
+// meets the column's end face, its edge the outer one (a uniform scale when the
+// lattice has no inner ring, as in the prototype).
+float plate2(vec2 q) {
+  float Wo = pmap.x, Wi = pmap.y, To = pmap.z, Ti = pmap.w;
+  float h = max(hexIn(q), 1e-6);
+  float c, rad;
+  if (Ti <= 0.0 || Wi <= 0.0) {
+    rad = To / max(Wo, 1e-6);
+    c = h * rad;
+  } else if (h < Wi) {
+    rad = Ti / Wi;
+    c = h * rad;
+  } else {
+    rad = (To - Ti) / max(Wo - Wi, 1e-6);
+    c = Ti + (h - Wi) * rad;
+  }
+  float s = c / h; // cells per world unit, across
+  float rc = film.w;
+  vec2 t = q * s / (rc * 2.0 * EXT) + 0.5;
+  float d = texture(sdf, t).r * rc / max(max(s, rad), 1e-6);
+  return max(d, hex2(q, Wo * 1.02));
 }
 
 float map(vec3 p) {
   vec2 q = p.xz;
   float y = abs(p.y);
   float a = core.x, c = core.y;
-  float inCore = core.w > 0.5 ? min(hex2(q, plate.y), plate2(q)) : hex2(q, a);
+  float inCore = core.w > 0.5 ? min(hex2(q, pmap.y), plate2(q)) : hex2(q, a);
   float d = max(inCore, y - c);
   // Hollow ends: a hexagonal funnel narrowing inwards from each end face.
   float hd = core.z;
@@ -318,9 +451,11 @@ float map(vec3 p) {
     d = max(d, -cav);
   }
   if (cap.x > 0.5) {
+    // One cap usually runs ahead of the other: the smaller one is the same plate, scaled.
+    float sc = p.y >= 0.0 ? 1.0 : frame.w;
     float half_ = 0.5 * cap.z;
     float slab = abs(y - (c + half_)) - half_;
-    float inCap = cap.w > 0.5 ? min(hex2(q, a), plate2(q)) : hex2(q, cap.y);
+    float inCap = cap.w > 0.5 ? min(hex2(q, a), plate2(q / sc) * sc) : hex2(q, cap.y * sc);
     d = min(d, max(inCap, slab));
   }
   return d;
@@ -345,31 +480,16 @@ bool march(vec3 ro, vec3 rd, float sgn, float tmax, out float t) {
   return false;
 }
 
-// The backlight: a bright diffuser straight behind the crystal, darker off axis,
-// so rays the ice bends away come back dark and draw its edges.
-vec3 env(vec3 dWorld) {
-  vec3 d = transpose(cam) * dWorld; // to camera space, z forward
-  float f = clamp(d.z, -1.0, 1.0);
-  float h = plate.z;
-  vec3 tintA = 0.5 + 0.5 * cos(h + vec3(3.4, 2.3, 1.2));
-  vec3 tintB = 0.5 + 0.5 * cos(h + vec3(2.9, 2.0, 1.0));
-  // The view spans f ≈ 0.95–1, so the diffuser fills the frame, brightest in
-  // the middle; ice that bends a ray 15° or more sees the dark room around it.
-  float glow = smoothstep(0.93, 0.998, f);
-  vec3 bg = mix(vec3(0.004, 0.006, 0.014), tintB * 0.22, smoothstep(0.7, 0.95, f));
-  bg = mix(bg, mix(tintA, vec3(0.9), 0.25) * 0.95, glow * glow);
-  bg *= 1.0 + 0.6 * d.y; // a gradient top to bottom, as on a lamp-lit stage
-  return bg;
-}
-
 void main() {
-  vec2 p = uv * vec2(res.x / res.y, 1.0);
+  float minRes = min(res.x, res.y);
+  vec2 sq = (gl_FragCoord.xy - 0.5 * res) / (0.5 * minRes);
+  vec2 q = sq - frame.xy;
   vec3 ro = cam * vec3(0.0, 0.0, -dist);
-  vec3 rd = cam * normalize(vec3(p * 0.32, 1.0));
-  vec3 col = env(rd);
+  vec3 rd = cam * normalize(vec3(q * 0.32 * frame.z, 1.0));
+  vec3 col = backdrop(q);
   // Bounding sphere.
   float b = dot(ro, rd);
-  float disc = b * b - dot(ro, ro) + bound * bound;
+  float disc = b * b - dot(ro, ro) + reach * reach;
   if (disc > 0.0) {
     float t0 = max(0.0, -b - sqrt(disc));
     float t1 = -b + sqrt(disc);
@@ -405,204 +525,280 @@ void main() {
     }
     if (hitAny) col = acc + thru * env(dir);
   }
-  // Film: gentle tone map, vignette, grain.
+  // The app's film (post.glsl): vignette, fade, grain, tone map.
+  col *= 1.0 - 0.35 * smoothstep(0.7, 1.9, length(sq));
+  col *= film.y;
+  float g = hash2(gl_FragCoord.xy + film.x) - 0.5;
+  col += g * film.z * (0.4 + sqrt(max(dot(col, vec3(0.333)), 0.0)));
   col = col / (1.0 + col * 0.6);
-  col *= 1.0 - 0.35 * dot(uv * 0.7, uv * 0.7);
-  float n = fract(sin(dot(gl_FragCoord.xy + plate.w, vec2(12.9898, 78.233))) * 43758.5453);
-  col += (n - 0.5) * 0.015;
-  color = vec4(pow(max(col, 0.0), vec3(1.0 / 2.2)), 1.0);
+  color = vec4(pow(max(col, vec3(0.0)), vec3(1.0 / 1.1)), 1.0);
 }`;
 
-const h = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = '') => {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  if (text) e.textContent = text;
-  return e;
-};
+/** What one picture of the column shows. */
+export interface ColumnFrame {
+  /** How far along its legs the crystal has grown, 0–1. */
+  progress: number;
+  /** The lattice step its plates show (Infinity: all of it); absent: as far as the model's caps have grown. */
+  step?: number;
+  hue: number;
+  seed: number;
+  bokeh: number;
+  /** Lighting mode (src/light.ts). */
+  light: number;
+  /** Seconds, for the grain. */
+  time: number;
+  fade: number;
+  /** Where the crystal sits, in screen units (half the short side), y up. */
+  centre?: [number, number];
+  /** Below 1: magnified. */
+  zoom?: number;
+  /** The turn about its axis (radians); absent: the view's own, turning slowly. */
+  yaw?: number;
+}
 
-const fmtT = (t: number) => `${String(Math.round(t)).replace('-', '−')} °C`;
+const GLACIER = 4;
+/** Bump when the column's look changes (shader, lighting, framing): the map regrows its column tiles. */
+export const COLUMN_LOOK = 2;
+const boundOf = (f: Crystal) => Math.hypot(Math.max(f.a, f.capped ? f.capR : 0) / 0.866, f.c + (f.capped ? f.capT : 0)) * 1.05;
+/** Columns from the side, plates from above, capped columns in between. */
+const pitchOf = (f: Crystal) => Math.min(1.0, Math.max(0.3, 0.12 * (f.capped ? f.capR / Math.max(f.c, 1e-3) : f.a / f.c)));
 
-export function initColumn(host: ColumnHost, query: URLSearchParams) {
-  document.body.classList.add('column');
-  const wrap = h('div', { id: 'column' });
-  const canvas = h('canvas', { id: 'column-canvas' });
-  const bar = h('div', { id: 'column-bar' });
-  const status = h('div', { class: 'c-status' });
-  const pick = h('select', { title: 'A weather path to grow' });
-  for (const p of PRESETS) pick.append(h('option', { value: p.key }, p.label));
-  pick.append(h('option', { value: 'random' }, 'Random fall'));
-  const randomBtn = h('button', { title: 'Grow a random fall through the column band (N)' }, 'Random');
-  const replayBtn = h('button', { title: 'Watch it grow again (R)' }, 'Replay');
-  bar.append(status, pick, randomBtn, replayBtn);
-  wrap.append(canvas, bar);
-  document.body.append(wrap);
+/** A column crystal drawn on its own WebGL2 canvas (whatever the lattice runs on), and off screen for pictures. */
+export class ColumnView {
+  legs: Leg[] = [{ t: -7, s: 0.3, len: 1 }];
+  final: Crystal = growColumn(this.legs);
+  /** The lattice radius (cells) at a progress along the legs, where the main app's lattice grows the whole path. */
+  cellsAt: ((progress: number) => number) | null = null;
+  yaw = 0.6;
+  pitch = 0.32;
+  spin = true;
+  private capScale = 1;
+  private bound = 1;
+  private targetBound = 1;
+  private targetPitch = 0.32;
+  private lastTurn = 0;
+  private field: PlateField | null = null;
+  private sdfStep = NaN;
+  private readonly sdfData = new Float32Array(G * G).fill(1);
+  private readonly tex: WebGLTexture;
+  private readonly u: Record<string, WebGLUniformLocation | null>;
 
-  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
-  if (!gl) {
-    status.textContent = 'This prototype needs WebGL2.';
-    return;
+  private constructor(
+    readonly canvas: HTMLCanvasElement,
+    private readonly gl: WebGL2RenderingContext,
+  ) {
+    const shader = (type: number, src: string) => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
+      return s;
+    };
+    const prog = gl.createProgram()!;
+    gl.attachShader(prog, shader(gl.VERTEX_SHADER, VERT));
+    gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? 'link');
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    this.u = Object.fromEntries(
+      ['res', 'cam', 'dist', 'bound', 'reach', 'core', 'cap', 'pmap', 'look', 'film', 'frame', 'sdf'].map((k) => [k, gl.getUniformLocation(prog, k)]),
+    );
+    this.tex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.upload();
+    gl.uniform1i(this.u.sdf, 0);
   }
-  const shader = (type: number, src: string) => {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
-    return s;
-  };
-  const prog = gl.createProgram()!;
-  gl.attachShader(prog, shader(gl.VERTEX_SHADER, VERT));
-  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FRAG));
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? 'link');
-  gl.useProgram(prog);
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  const loc = gl.getAttribLocation(prog, 'pos');
-  gl.enableVertexAttribArray(loc);
-  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-  const U = (name: string) => gl.getUniformLocation(prog, name);
-  const u = { res: U('res'), cam: U('cam'), dist: U('dist'), bound: U('bound'), core: U('core'), cap: U('cap'), plate: U('plate'), sdf: U('sdf') };
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const sdfData = new Float32Array(G * G).fill(1);
-  const upload = () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, G, G, 0, gl.RED, gl.FLOAT, sdfData);
-  upload();
-  gl.uniform1i(u.sdf, 0);
 
-  // The view: drag to turn it; it turns slowly on its own.
-  let yaw = 0.6;
-  let pitch = 0.32;
-  let spin = true;
-  let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
-  canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, y: e.clientY, yaw, pitch };
-    spin = false;
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    const k = 4 / Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight));
-    yaw = drag.yaw - (e.clientX - drag.x) * k;
-    pitch = Math.min(1.5, Math.max(-1.5, drag.pitch + (e.clientY - drag.y) * k));
-  });
-  const release = () => (drag = null);
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('dblclick', () => (spin = true));
-
-  // The flake being shown.
-  let legs: Leg[] = [];
-  let final: Crystal = growColumn([{ t: -7, s: 0.3, len: 1 }]);
-  let field: PlateField | null = null;
-  let hue = 0;
-  let born = 0; // when its growth animation started (ms; 0 = waiting for the lattice)
-  let lastStep = -1;
-  let generation = 0;
-  const GROW_MS = 6000;
-
-  const show = async (key: string, seed?: number) => {
-    const gen = ++generation;
-    const preset = PRESETS.find((p) => p.key === key);
-    const s = seed ?? randomSeed();
-    legs = preset ? preset.legs : randomLegs(s);
-    hue = preset ? 0 : (mulberry32(s)() * 2 - 1) * 0.6;
-    pick.value = preset ? key : 'random';
-    const q = new URLSearchParams(location.search);
-    q.set('column', preset ? key : seedToString(s));
-    history.replaceState(null, '', `${location.pathname}?${q.toString()}`);
-    final = growColumn(legs);
-    // Columns from the side, plates from above, capped columns in between.
-    const flat = final.capped ? final.capR / Math.max(final.c, 1e-3) : final.a / final.c;
-    pitch = Math.min(1.0, Math.max(0.3, 0.12 * flat));
-    field = null;
-    born = 0;
-    lastStep = -1;
-    sdfData.fill(1);
-    upload();
-    const path = legs.map((l) => `${fmtT(l.t)} ${Math.round(l.s * 100)}%`).join(' → ');
-    status.textContent = `${describe(final, legs)} · ${path}`;
-    const codes = plateCodes(legs);
-    if (codes && (final.capped || final.plateFrom >= 0)) {
-      status.textContent += ' · growing its plates on the lattice…';
-      const t0 = performance.now();
-      const { state, n } = await host.grow(codes, 256);
-      if (gen !== generation) return;
-      field = plateField(state, n);
-      status.textContent = `${describe(final, legs)} · ${path} · plates ${Math.round(performance.now() - t0)} ms (${host.backend})`;
+  /** A view on the canvas, or null where WebGL2 is missing or the shader fails. */
+  static create(canvas: HTMLCanvasElement): ColumnView | null {
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false });
+    if (!gl) return null;
+    try {
+      return new ColumnView(canvas, gl);
+    } catch (err) {
+      console.warn('Columns: no renderer', err);
+      return null;
     }
-    born = performance.now();
-  };
+  }
 
-  const init = query.get('column') ?? '';
-  const seed = seedFromString(init);
-  void show(PRESETS.some((p) => p.key === init) ? init : seed !== null ? 'random' : 'capped', seed ?? undefined);
+  private upload() {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, G, G, 0, gl.RED, gl.FLOAT, this.sdfData);
+  }
 
-  pick.addEventListener('change', () => void show(pick.value));
-  randomBtn.addEventListener('click', () => void show('random'));
-  replayBtn.addEventListener('click', () => {
-    if (born) {
-      born = performance.now();
-      lastStep = -1;
+  /**
+   * The crystal to show. A new flake (`fresh`) takes its turn and its smaller
+   * cap from the seed and is framed at once; a live path changing under the
+   * player eases to its new framing.
+   */
+  setLegs(legs: Leg[], seed: number, fresh = true) {
+    this.legs = legs;
+    this.final = growColumn(legs);
+    this.targetBound = boundOf(this.final);
+    this.targetPitch = pitchOf(this.final);
+    if (fresh) {
+      const rand = mulberry32(seed ^ 0xca95);
+      this.yaw = rand() * Math.PI * 2;
+      this.capScale = 0.6 + 0.4 * rand();
+      this.bound = this.targetBound;
+      this.pitch = this.targetPitch;
+      this.spin = true;
     }
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLSelectElement) return;
-    if (e.key === 'n' || e.key === 'N') void show('random');
-    if (e.key === 'r' || e.key === 'R') replayBtn.click();
-  });
+  }
 
-  const frame = (now: number) => {
-    requestAnimationFrame(frame);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const w = Math.round(canvas.clientWidth * dpr);
-    const ht = Math.round(canvas.clientHeight * dpr);
-    if (canvas.width !== w || canvas.height !== ht) {
-      canvas.width = w;
-      canvas.height = ht;
+  /** The lattice's flake for the plates (attach, b, c, d per cell at n²), or null for none yet. */
+  setLattice(state: Float32Array | null, n: number) {
+    this.field = state ? plateField(state, n) : null;
+    this.sdfStep = NaN;
+    if (!state) {
+      this.sdfData.fill(1);
+      this.upload();
     }
-    if (spin) yaw += 0.004;
-    const progress = born ? Math.min(1, (now - born) / GROW_MS) : 0.02;
-    const eased = 1 - (1 - progress) ** 2;
-    const x = growColumn(legs, eased);
+  }
 
-    // The plate texture: its ice up to the radius the model has reached.
-    const usesCap = final.capped && field;
-    const usesCore = !final.capped && final.plateFrom >= 0 && field;
-    if (field && (usesCap || usesCore)) {
-      const frac = usesCap ? x.capR / final.capR : x.a / final.a;
-      const d = Math.min(field.rc + 1, Math.max(0, Math.ceil(frac * field.rc)));
-      const step = frac >= 0.999 ? Infinity : field.firstAt[d] - 1;
-      if (step !== lastStep) {
-        lastStep = step;
-        plateSDF(field, step, sdfData);
-        upload();
+  /** The largest picture side it can render. */
+  get maxSize(): number {
+    const gl = this.gl;
+    return Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE) as number, ...(gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array));
+  }
+
+  /** Whether the crystal at `progress` shows any of the lattice's plates yet. */
+  platesAt(progress: number): boolean {
+    if (!this.usesLattice) return false;
+    const at = this.final.capped ? this.final.capAt : this.final.plateAt;
+    return at >= 0 && progress >= at;
+  }
+
+  /** Whether the crystal's plates come from the lattice (so it needs reading back). */
+  get usesLattice(): boolean {
+    return this.final.capped || this.final.plateFrom >= 0;
+  }
+
+  private sdfFor(step: number) {
+    if (!this.field || step === this.sdfStep) return;
+    plateSDF(this.field, step, this.sdfData);
+    this.upload();
+    this.sdfStep = step;
+  }
+
+  /** Sets the uniforms for a picture w × h px. */
+  private setup(f: ColumnFrame, w: number, h: number) {
+    const { gl, u } = this;
+    const x = growColumn(this.legs, f.progress);
+    const fin = this.final;
+    const field = this.field;
+    const texCap = !!field && fin.capped && x.capped;
+    const texCore = !!field && !fin.capped && fin.plateFrom >= 0 && x.plateFrom >= 0;
+    let pmap = [0, 0, 0, 0];
+    if (field && (texCap || texCore)) {
+      let step = f.step;
+      if (step === undefined) {
+        const frac = texCap ? x.capR / fin.capR : x.a / fin.a;
+        const d = Math.min(field.rc + 1, Math.max(0, Math.ceil(frac * field.rc)));
+        step = frac >= 0.999 ? Infinity : field.firstAt[d] - 1;
       }
+      this.sdfFor(step);
+      const To = reachedAt(field, step) * 0.866;
+      const at = texCap ? fin.capAt : fin.plateAt;
+      const Ti = this.cellsAt && at >= 0 ? Math.min(0.9 * To, this.cellsAt(at) * 0.866) : 0;
+      pmap = [texCap ? x.capR : x.a, texCap ? x.a : x.plateFrom, To, Ti];
     }
-
-    // Frame the finished crystal, so it grows into the view.
-    const circ = Math.max(final.a, final.capped ? final.capR : 0) / 0.866;
-    const halfH = final.c + (final.capped ? final.capT : 0);
-    const bound = Math.hypot(circ, halfH) * 1.05;
+    const yaw = f.yaw ?? this.yaw;
+    const pitch = this.pitch;
+    const bound = this.bound;
     const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     // The camera matrix's columns: its right, up and forward axes in world space.
     const fwd = [-cp * sy, -sp, -cp * cy];
     const right = [cy, 0, -sy];
     const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
-    gl.viewport(0, 0, w, ht);
-    gl.uniform2f(u.res, w, ht);
+    gl.uniform2f(u.res, w, h);
     gl.uniformMatrix3fv(u.cam, false, [...right, ...up, ...fwd]);
-    gl.uniform1f(u.dist, bound / 0.25); // the bounding sphere fills ~80% of the height
+    gl.uniform1f(u.dist, bound / 0.25); // the bounding sphere fills ~80% of the short side
     gl.uniform1f(u.bound, bound);
-    const plateTex = field ? 1 : 0;
-    gl.uniform4f(u.core, x.a, x.c, x.hollow, usesCore ? plateTex : 0);
-    gl.uniform4f(u.cap, x.capped ? 1 : 0, x.capR, x.capT, usesCap ? plateTex : 0);
-    gl.uniform4f(u.plate, usesCap ? final.capR : final.a, Math.max(final.plateFrom, 0.01), hue, (now / 1000) % 100);
+    gl.uniform1f(u.reach, Math.min(bound, boundOf(x) * 1.03 * (x.capped ? Math.max(1, 1 / this.capScale) : 1)));
+    gl.uniform4f(u.core, x.a, x.c, x.hollow, texCore ? 1 : 0);
+    gl.uniform4f(u.cap, x.capped ? 1 : 0, x.capR, x.capT, texCap ? 1 : 0);
+    gl.uniform4f(u.pmap, pmap[0], pmap[1], pmap[2], pmap[3]);
+    gl.uniform4f(u.look, f.hue, f.seed % 65536, f.bokeh, f.light);
+    gl.uniform4f(u.film, f.time, f.fade, f.light === GLACIER ? 0.003 : 0.012, field?.rc ?? 1);
+    gl.uniform4f(u.frame, f.centre?.[0] ?? 0, f.centre?.[1] ?? 0, f.zoom ?? 1, this.capScale);
+  }
+
+  /**
+   * Draws on its canvas, sized to the page within `budget` pixels (a ray-march
+   * is dear: while the lattice grows under it, it takes less), turning slowly,
+   * easing to a new framing.
+   */
+  draw(f: ColumnFrame, now = performance.now(), budget = 1.5e6) {
+    const { gl, canvas } = this;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    let h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    const over = Math.sqrt((w * h) / budget);
+    if (over > 1) {
+      w = Math.max(1, Math.round(w / over));
+      h = Math.max(1, Math.round(h / over));
+    }
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const dt = this.lastTurn ? Math.min(0.1, Math.max(0, (now - this.lastTurn) / 1000)) : 0;
+    this.lastTurn = now;
+    if (this.spin) this.yaw += dt * 0.25;
+    const k = Math.min(1, dt * 3);
+    this.bound += (this.targetBound - this.bound) * k;
+    this.pitch += (this.targetPitch - this.pitch) * k;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    this.setup(f, w, h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-  };
-  requestAnimationFrame(frame);
+  }
+
+  /** Renders w × h px off screen, in tiles (a long ray-march in one go can trip the GPU's watchdog); top-down RGBA rows. */
+  pixels(f: ColumnFrame, w: number, h: number): Uint8ClampedArray<ArrayBuffer> {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE1);
+    const target = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, target);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.activeTexture(gl.TEXTURE0);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
+    gl.viewport(0, 0, w, h);
+    this.setup(f, w, h);
+    const TILE = 512;
+    gl.enable(gl.SCISSOR_TEST);
+    for (let y = 0; y < h; y += TILE)
+      for (let x = 0; x < w; x += TILE) {
+        gl.scissor(x, y, TILE, TILE);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.flush();
+      }
+    gl.disable(gl.SCISSOR_TEST);
+    const raw = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb);
+    gl.deleteTexture(target);
+    const out = new Uint8ClampedArray(w * h * 4);
+    const row = w * 4;
+    for (let y = 0; y < h; y++) out.set(raw.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+    return out;
+  }
+
 }

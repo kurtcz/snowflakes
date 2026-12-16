@@ -12,9 +12,12 @@
 // (scripts/pregen.mjs, src/built.ts): the grid snaps to one of MAP_PRESETS so
 // every window shows cells that were grown there. Other tiles grown here are
 // kept in the browser's Cache Storage, so a second visit draws them at once.
+// Cells in the column band show the column, needle or hollow column their
+// weather grows (src/column.ts, ray-marched; no lattice needed), cached alike.
 
 import { S_FULL, T_RANGE, waterSaturation, seedFromString, seedToString, randomSeed, type WeatherPoint } from './params';
 import { builtImage, toWebp } from './built';
+import { COLUMN_LOOK, constantColumn, describe as describeColumn } from './column';
 import { COLUMN_BAND, S_RANGE, dequantize, quantize, regimeLabel, shapeAt, steerTable, type Code } from './steer';
 
 export interface MapHost {
@@ -81,8 +84,17 @@ function paramsHash(code: Code): string {
   return (h >>> 0).toString(36);
 }
 
-/** A tile's name: its light, weather, lattice and growth parameters. */
-export const tileName = (seed: number, code: Code) => `${seed.toString(36)}-${code}-${TILE_N}-${paramsHash(code)}`;
+/** A column cell's name part: the crystal's proportions and the column renderer's look (src/column.ts), not the lattice's. */
+function columnHash(code: Code): string | null {
+  const x = constantColumn(code);
+  if (!x) return null;
+  let h = 0x811c9dc5 ^ TILE_VERSION ^ (COLUMN_LOOK << 8);
+  for (const v of [x.a, x.c, x.hollow]) h = Math.imul(h ^ Math.round(v * 1e4), 0x01000193);
+  return `c${(h >>> 0).toString(36)}`;
+}
+
+/** A tile's name: its light, weather, lattice and growth parameters (a column's: its crystal). */
+export const tileName = (seed: number, code: Code) => `${seed.toString(36)}-${code}-${TILE_N}-${columnHash(code) ?? paramsHash(code)}`;
 
 /** The weather in the middle of cell (i, j) of a cols × rows grid over `r`. */
 const gridWeather = (r: Range, cols: number, rows: number, i: number, j: number): WeatherPoint => ({
@@ -315,8 +327,7 @@ export function initMap(host: MapHost, query: URLSearchParams) {
     }
     ctx.stroke();
 
-    // The column band: real crystals grow as columns and needles here; the 2D
-    // model can only show the compact plates it falls back to.
+    // The column band: columns and needles, grown by src/column.ts rather than the lattice.
     const [cw, cc] = [xOf(COLUMN_BAND[1]), xOf(COLUMN_BAND[0])];
     if (cc > gx && cw < gx + cols * cell) {
       ctx.setLineDash([2, 4]);
@@ -328,7 +339,7 @@ export function initMap(host: MapHost, query: URLSearchParams) {
       }
       ctx.stroke();
       ctx.setLineDash([]);
-      const label = 'columns & needles in nature';
+      const label = 'columns & needles';
       ctx.font = '11px system-ui, sans-serif';
       const w = ctx.measureText(label).width + 12;
       const mid = Math.min(Math.max((Math.max(cw, gx) + Math.min(cc, gx + cols * cell)) / 2, gx + w / 2), gx + cols * cell - w / 2);
@@ -551,7 +562,8 @@ export function initMap(host: MapHost, query: URLSearchParams) {
       hover = c;
       if (c) {
         const w = dequantize(cellCode(...c));
-        hoverText = `${degrees(w.t, 1)} · ${grams(w.s, 3)} · ${regimeLabel(shapeAt(w))}${w.t <= COLUMN_BAND[1] && w.t >= COLUMN_BAND[0] ? ' (columns in nature)' : ''} · click to grow it full size`;
+        const col = constantColumn(cellCode(...c));
+        hoverText = `${degrees(w.t, 1)} · ${grams(w.s, 3)} · ${col ? describeColumn(col, [{ ...w, len: 1 }]) : regimeLabel(shapeAt(w))} · click to grow it full size`;
       } else hoverText = '';
       syncStatus();
       draw();

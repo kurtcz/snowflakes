@@ -93,11 +93,16 @@ stellar plate, branched star, stellar dendrite, fern dendrite (`SHAPES` in
 `src/steer.ts`). Branching rises with humidity at every temperature, fastest
 around −15 °C, where dendrites and ferns grow near water saturation; towards
 −10 and −20 °C the same humidity gives plates and stellar plates. Between −4 and
-−9 °C real crystals grow as columns and needles, which a 2D lattice cannot, so
-flakes there stay compact plates (the `?column` prototype grows the columns themselves). The plate rung gets its shape from slow,
+−10 °C real crystals grow as columns and needles, which a 2D lattice cannot, so
+the lattice grows compact plates there; a steered flake whose path makes a column
+is shown as one instead (see Columns below), and so is a random flake whose weather grows one. The
+pad marks where each shape grows; its amber dots are the column band's (needle,
+hollow column, solid column), and its readout names the column a point grows. The plate rung gets its shape from slow,
 faceted growth, so a branched flake that falls into plate weather grows plates
 on its tips, as real ones do, rather than filling in between its arms. Random flakes keep their own regimes, so seeds
-regrow as before; steered links made before December 2026, when the ladder
+regrow as before (a random flake drawn from its weather's nearest regimes, none of
+them a column, is still shown as the column its weather path grows: about a third
+of seeds, whose lattice gives the caps); steered links made before December 2026, when the ladder
 replaced a blend of the six random-flake regimes, regrow differently.
 
 The bar under the weather line is the growth so far: it fills as the flake grows
@@ -229,7 +234,11 @@ their storms are full of ice.
 Nakaya diagram drawn with real flakes: a grid of cells, warm air on the left,
 humidity up, each cell a steered flake held at that cell's weather all the way
 through, with the water-saturation arc dashed across and the column band (−4 to
-−9 °C) marked, where real crystals are columns and needles. The grid fits the window,
+−10 °C) marked. Its cells there show the needles and columns their weather grows
+(`src/column.ts`, ray-marched, tipped to show an end; no lattice needed), named
+on hover, and are kept and pregrown like the rest under names of their own (the
+crystal's proportions and `COLUMN_LOOK`, which a change to the column's look
+bumps). The grid fits the window,
 snapped to one of a few preset grids (3×6 to 16×9, `MAP_PRESETS`); the whole
 diagram at each preset comes pregrown with the build (`scripts/pregen.mjs`,
 `public/pregen/`), and other tiles are kept in Cache Storage once grown. Cells grow one after another on a 256² lattice, coarse to
@@ -276,22 +285,41 @@ moves the snow and shaking stirs it (Tilt asks for the permission on iOS).
 Click a flake for its card and a link that regrows it in the demo. Each globe is
 a seed (`?globe=<hex>`, New snow for another).
 
-`?column`: a prototype of the crystals the 2D lattice cannot grow (`src/column.ts`).
-Between −4 and −9 °C real snow grows along its c-axis into columns and needles,
+**Columns.** `src/column.ts` grows the crystals the 2D lattice cannot.
+Between −4 and −10 °C real snow grows along its c-axis into columns and needles,
 hollow at the ends in humid air; a column that then falls into plate weather
 grows a plate on each end, a capped column. The crystal is two models joined,
 not a 3D lattice. Its side view comes from two growth rates per weather point,
 along the c-axis and the a-axis, whose ratio follows the shape of Libbrecht's
 growth data (a fitted curve, `habit()`, not his measured rates), integrated along
-the path. Its caps and plates are the app's own: the plate part of the path is
-grown unseen on the lattice, read back and turned into a distance field. A
-fragment shader ray-marches the ice, refracting the backlight through it, so it
-runs wherever WebGL2 does; the plates take a few hundred milliseconds. Pick one
-of seven weather paths (needle, solid and hollow columns, capped columns with
-plates or stars, thick and thin plates), or Random (N) for a random fall through
-the column band; Replay (R) grows it again, and dragging turns it. Each is a link:
-`?column=<preset>` or `?column=<hex>` for a random fall's seed. The main app does
-not use it yet: there, the column band still grows compact plates.
+the path. The ratio changes sign at −4.0 and −9.7 °C; above water saturation it
+sharpens columns into needles and hollows their ends, and in drier air they stay
+short and solid. Its caps and plates are the app's own: the lattice's flake is read
+back and turned into a distance field. A fragment shader ray-marches the ice,
+refracting the app's own backdrop through it in every light (the photograph, dark
+field, Rheinberg, frost and glacier, each with its own surroundings for the rays
+the ice bends far off axis), with the same vignette, grain and tone curve, so it
+runs wherever WebGL2 does.
+
+In the app, a steered flake (live, or from a link), or a random one, whose path grows a column, a
+needle or a capped column is shown as that crystal, drawn on a canvas laid over
+the lattice's. The lattice still grows the whole path underneath, and its flake
+becomes the plates: a capped column's caps (the part grown in column weather
+meets the column's end face, the rest spreads out to the cap's edge; the second
+cap is the same plate, a little smaller, as one usually runs ahead) or a short
+column's end faces. A path that grows a plate first and then a column keeps a
+plain hexagonal column (the plate's arms would make a star-shaped prism), and
+one whose column later spreads into a plate wider than it is tall stays the
+lattice's plate. A live path changes over when the crystal becomes a column
+(never in its first 5%, when the seed crystal is as tall as it is wide), and the
+framing eases as caps spread. Zoom, pan, the growth bar and rewinding
+work on it as on a plate. The saved and shared pictures, the album's photos and
+cards, and the growth video show the column (the video turning as it grows); the
+info line and the album name it (Needle, Hollow column, Capped column · Stellar
+dendrite caps). The morphology map's column-band cells are columns too. Today's
+flake, the puzzle, The Fall in flight and the gallery thumbnails still show the
+lattice's plate. (A separate `?column` page prototyped all this; it is gone, and
+its link now opens the demo.)
 
 
 URL options: `?n=1024` lattice size for new flakes (overrides Detail), `?auto=0` stay on one flake, `?auto=1` cycle even from a link,
@@ -376,7 +404,7 @@ Platform notes:
 - `src/fall.ts` — The Fall prototype (`?fall`): the sky from a seed, the flight, the landing's path, the gallery
 - `src/music.ts` — the Music tab's ears (`?music`): the mic or a file into an analyser, the silence gate, levels, beats and the weather they make
 - `src/globe.ts` — the Snow-globe prototype (`?globe`): the flakes as sprites, the water and its physics, the 3D drawing
-- `src/column.ts` — the Columns prototype (`?column`): the growth-rate model, the plates' distance field, the ray-marching shader
+- `src/column.ts` — columns, needles and capped columns: the growth-rate model, the plates' distance field, the ray-marching renderer (`ColumnView`, used by the app for steered columns and by the map's column cells)
 - `src/light.ts` — the lighting modes and their setting
 - `src/nav.ts` — the switcher between the demo and the prototypes
 - `src/main.ts` — loop and UI
@@ -391,7 +419,7 @@ Ideas 1 and 6 are built (Steer mode, without tilt and microphone yet; Rewind
 and branch, without the time-lapse export), and so are the first half of C (the
 journal and specimen cards), both halves of 3 (Music, and the flake plays itself) and
 8 (Light). Ideas A, 4, 7, 9 and B
-have prototypes (`?puzzle`, parked, `?sky`, `?globe`, `?map` and `?fall`); the rest are not built. Columns (`?column`) is a prototype of the crystal types the 2D model leaves out, for C and B. The thread through them: a flake records the weather it fell
+have prototypes (`?puzzle`, parked, `?sky`, `?globe`, `?map` and `?fall`); the rest are not built. The crystal types the 2D model leaves out (columns, needles, capped columns) are in the app for steered flakes and on the map, for C and B. The thread through them: a flake records the weather it fell
 through, so hand that weather to the player instead of a random walk.
 
 ### Toys
@@ -483,8 +511,8 @@ through, so hand that weather to the player instead of a random walk.
   and the seed, as one image to share. Whoever opens the link regrows the
   flake and can remix it, changing its weather to make their own. Caveat: the 2D model only grows
   plates; columns, needles and capped columns need the 3D Gravner–Griffeath
-  model, far heavier on the GPU, or the cheaper way the `?column` prototype
-  takes: a growth-rate model for the side view, the lattice for the plates.
+  model, far heavier on the GPU, or the cheaper way the app takes for steered
+  flakes (`src/column.ts`): a growth-rate model for the side view, the lattice for the plates.
 - **D. Bentley's camera.** A flake lands; you have seconds to pan, zoom and
   pull focus on the tilted focal plane before it sublimates. Scored on
   sharpness and framing. Short, tense, and reuses the existing render.
@@ -511,7 +539,7 @@ its two halves differ a lot in cost.
 | 12 | **Warm, paint and refreeze** (2) | S / M | Global warming and refreezing is cheap and pleasant. Local painting breaks the six-fold symmetry, which works against the app's realism. |
 | 13 | **Snow globe** (7) | M–L | Lovely ambience, but on top of the batched lattices it needs a 3D scene. Prototyped (`?globe`) without the batching: the flakes are grown in turn at 256² before they fall, and the scene is a projected 2D canvas. |
 | 14 | **Lighting modes** (8) *(built)* | S | Easy, but the seed already varies the light. A setting more than an idea. |
-| 15 | **Field guide** (C, second half) | L | Needs a reliable classifier of crystal types, and the 2D model covers only the plate types; `?column` prototypes the columns, needles and capped columns without a 3D lattice. |
+| 15 | **Field guide** (C, second half) | L | Needs a reliable classifier of crystal types, and the 2D model covers only the plate types; steered flakes and the map grow the columns, needles and capped columns without a 3D lattice (`src/column.ts`). |
 | 16 | **The Fall** (B) | L | The biggest payoff and the riskiest: a 3D world, flight, volumetric cloud. A separate game, best started once 1, 6 and the batched lattices exist, since it is built from them. Prototyped (`?fall`) as a flat 2D flight that records a steered path, to test whether the loop is fun before building the 3D world. |
 
 ## Working titles

@@ -14,6 +14,20 @@ html, body {
   display: block;
   cursor: pointer;
 }
+/* A column (src/column.ts) over the lattice's flake: the gestures go to #view. */
+#column-view {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+body.as-column #column-view {
+  opacity: 1;
+}
 #hud {
   position: fixed;
   left: 0;
@@ -71,6 +85,13 @@ body.music #nakaya .handle {
 }
 #nakaya.steer .anchor {
   fill: rgba(160, 190, 220, 0.55);
+}
+/* Column-band crystals (src/column.ts), in the morphology map's column-band colour. */
+#nakaya .anchor.column {
+  fill: rgba(240, 200, 140, 0.4);
+}
+#nakaya.steer .anchor.column {
+  fill: rgba(240, 200, 140, 0.65);
 }
 button[aria-pressed='true'] {
   background: rgba(160, 190, 220, 0.3);
@@ -2218,52 +2239,5 @@ body.sealed #linked-message.ready {
 @media (prefers-reduced-motion: reduce) {
   #card-cover span {
     animation: none;
-  }
-}
-/* Columns (?column, src/column.ts): the ray-marched crystal covers the page; the flake canvas grows its plates unseen. */
-#column {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  background: #02040a;
-  z-index: 1;
-}
-#column-canvas {
-  display: block;
-  width: 100%;
-  flex: 1;
-  min-height: 0;
-  cursor: grab;
-  touch-action: none;
-}
-#column-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-  color: #cfe0f0;
-  font-size: 12px;
-}
-#column-bar .c-status {
-  flex: 1;
-  min-width: 0;
-  opacity: 0.75;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#column-bar select {
-  max-width: 46vw;
-}
-body.column #hud {
-  visibility: hidden;
-}
-@media (max-width: 760px) {
-  #column-bar {
-    flex-wrap: wrap;
-  }
-  #column-bar .c-status {
-    flex-basis: 100%;
   }
 }

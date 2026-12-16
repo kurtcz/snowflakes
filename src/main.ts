@@ -1,5 +1,5 @@
 import './style.css';
-import type { Backend, GrowthLimits, Snapshot, Stats, ViewParams } from './backend';
+import { exportSize, pixelsToPNG, type Backend, type GrowthLimits, type OffscreenRenderer, type Snapshot, type Stats, type ViewParams } from './backend';
 import { createWebGPU } from './webgpu';
 import { createWebGL2 } from './webgl';
 import { WeatherHud } from './hud';
@@ -55,7 +55,7 @@ import { initSky } from './sky';
 import { initMap } from './map';
 import { initFall } from './fall';
 import { initGlobe } from './globe';
-import { initColumn } from './column';
+import { ColumnView, SETTLED, columnar, constantColumn, describe as describeColumn, growColumn, legsFromCodes, type ColumnFrame, type Crystal, type Leg } from './column';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
 import { word, wordLang } from './words';
@@ -133,13 +133,11 @@ async function main() {
   const fallMode = !puzzleMode && !skyMode && !mapMode && query.has('fall');
   // ?globe (or ?globe=<hex>): the snow globe, a glass globe full of grown flakes (src/globe.ts).
   const globeMode = !puzzleMode && !skyMode && !mapMode && !fallMode && query.has('globe');
-  // ?column (or ?column=<preset|hex>): columns and capped columns, ray-marched (src/column.ts).
-  const columnMode = !puzzleMode && !skyMode && !mapMode && !fallMode && !globeMode && query.has('column');
-  const prototype = puzzleMode || skyMode || mapMode || fallMode || globeMode || columnMode; // the forecast, the puzzle, the map, the flight or the globe picks the flakes, not the player
+  const prototype = puzzleMode || skyMode || mapMode || fallMode || globeMode; // the forecast, the puzzle, the map, the flight or the globe picks the flakes, not the player
   // ?music: the visualizer, a flake grown from a song heard through the mic or played from a file.
   const musicMode = !prototype && query.has('music');
   initNav(
-    puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : globeMode ? 'globe' : columnMode ? 'column' : musicMode ? 'music' : 'demo',
+    puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : globeMode ? 'globe' : musicMode ? 'music' : 'demo',
   );
   if (musicMode) document.body.classList.add('music');
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
@@ -236,7 +234,9 @@ async function main() {
   let flying = false; // The Fall: the live flake is drawn as you, dark field over the sky
   let stepsPerFrame = 64;
   // Time limit (detail.ts): seconds of growing before the flake is stopped where it is.
-  // Only plain flakes: a live steered one waits on the player, and the prototypes need theirs whole.
+  // Live steering too (growth stops where it is, and the pad with it; branching from a
+  // rewind grows on). Not the prototypes, which need theirs whole, nor a flake opened
+  // from a link, which grows as it was sent.
   let timeLimit = loadTimeLimit();
   let saver = loadSaver();
   // Battery saver: model steps that fit SAVER_GPU_MS at the crystal's radius, from
@@ -249,6 +249,7 @@ async function main() {
   };
   let growMs = 0; // time spent growing this flake
   let timedOut = false; // stopped by the time limit
+  let fullGrowth = false; // opened from a link: no time limit
   let lastFrame = 0;
   let lastDraw = 0;
   // Idle frames: when no steps are run, a frame is drawn only if what it would show
@@ -437,6 +438,7 @@ async function main() {
     resetLook();
     growMs = 0;
     timedOut = false;
+    fullGrowth = false;
     hold = false;
     // Light: Random lights each new flake differently (the music's beat has its own changes).
     if (randomLight && linkedLight === null && !prototype && !(music && beatLight)) {
@@ -479,7 +481,7 @@ async function main() {
       hud.setRecipe(recipe);
     }
     sound.reset(seed);
-    if (puzzleMode || mapMode || globeMode || columnMode) return; // the hash would give the answer away; the map and the globe keep their view there
+    if (puzzleMode || mapMode || globeMode) return; // the hash would give the answer away; the map and the globe keep their view there
     const url = `${location.pathname}${location.search}#${flakeRef()}${linkExtras()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
@@ -747,7 +749,7 @@ async function main() {
   // the band between them, smaller if the band is short. Only the
   // main page, and only on screen: saved stills and videos stay centred.
   let fit = { centre: [0, 0] as [number, number], scale: 1 };
-  const layoutModes = ['puzzle', 'sky', 'fall', 'map', 'globe', 'column'];
+  const layoutModes = ['puzzle', 'sky', 'fall', 'map', 'globe'];
   const measureFit = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -1512,6 +1514,151 @@ async function main() {
     rime,
   });
 
+  // Columns: a steered path through the column band (−4 to −10 °C) grows a
+  // column, a needle or a capped column, which the 2D lattice cannot: such a
+  // flake is shown as the crystal src/column.ts models, ray-marched on its own
+  // canvas laid over the lattice's (which keeps growing underneath and gives the
+  // column its plates: a capped column's caps, a column's end faces). The
+  // gestures stay the lattice canvas's: the column follows its zoom and pan.
+  const columnCanvas = document.createElement('canvas');
+  columnCanvas.id = 'column-view';
+  canvas.after(columnCanvas);
+  let columns: ColumnView | null | undefined; // undefined: not made yet; null: no WebGL2 here
+  type ColumnFlake = { key: string; seed: number; legs: Leg[]; final: Crystal; size: number };
+  let colFlake: ColumnFlake | null = null;
+  let colSet = ''; // the key the view was last given
+  let colSeed = NaN; // the seed it was framed for (a live path's turns keep the turn)
+  let colRead = { lineage: -1, grown: -1, at: -Infinity }; // the lattice it holds
+  let colReading: Promise<void> | null = null;
+  let colShown = false;
+  let mapDetail = false; // the morphology map has a cell open full size
+  let colHidAt = -Infinity;
+  let colDrawn = -Infinity;
+  /** The legs' share grown by a radius (cells): buckets are even in radius, a landing's path is its first `size`. */
+  const columnProgress = (r: number) => Math.min(1, Math.max(0, (r / Math.max(1, stopRadius)) * (BUCKETS / (colFlake?.size ?? BUCKETS))));
+  /** The column the current flake is (or is growing into), or null where it is a plate. */
+  const columnNow = (): ColumnFlake | null => {
+    if (flying || (prototype && !mapDetail)) return null; // the map's open cell shows its column too
+    // A random flake is a column where its weather grows one, as a steered one is:
+    // its stages are the legs, each as long as the share of the radius it grew.
+    const key = steer ? `${recipe.seed}|${encodePath(steer.codes)}|${steer.size ?? ''}` : `${recipe.seed}|random`;
+    if (colFlake?.key !== key) {
+      const legs = steer
+        ? legsFromCodes(steer.codes, steer.size)
+        : recipe.path.map((w, i) => ({ ...w, len: (recipe.stages[i].until - (recipe.stages[i - 1]?.until ?? 0)) * BUCKETS }));
+      colFlake = { key, seed: recipe.seed, legs, final: growColumn(legs), size: steer ? legs.length : BUCKETS };
+    }
+    if (!steer && !columnar(colFlake.final)) return null;
+    // A crystal shows as a column once it is one (past its first moments, when
+    // the seed is as tall as it is wide); a finished path also has to end as
+    // one, so a column that later spreads into a plate stays the lattice's plate.
+    if (steer && !steer.live && !columnar(colFlake.final)) return null;
+    const p = columnProgress(until ? untilR : engine.latestStats.radius);
+    return p >= SETTLED && columnar(growColumn(colFlake.legs, p)) ? colFlake : null;
+  };
+  /** The renderer, made on first use (null without WebGL2). */
+  const columnRenderer = (): ColumnView | null => {
+    if (columns === undefined) {
+      columns = ColumnView.create(columnCanvas);
+      if (columns) columns.cellsAt = (p) => p * ((colFlake?.size ?? BUCKETS) / BUCKETS) * stopRadius;
+    }
+    return columns;
+  };
+  /** The renderer, given the flake (null without WebGL2). */
+  const columnFor = (c: ColumnFlake): ColumnView | null => {
+    if (!columnRenderer() || !columns) return null;
+    if (colSet !== c.key) {
+      columns.setLegs(c.legs, c.seed, c.seed !== colSeed);
+      colSet = c.key;
+      colSeed = c.seed;
+    }
+    if (colRead.lineage !== lineage) {
+      columns.setLattice(null, 0);
+      colRead = { lineage, grown: -1, at: -Infinity };
+    }
+    return columns;
+  };
+  /** Reads the lattice for the column's plates (a whole-lattice readback). */
+  const readColumnLattice = (cv: ColumnView) => {
+    if (colReading) return colReading;
+    const of = lineage;
+    const grown = engine.latestStats.grown;
+    const n = engine.n;
+    colReading = engine
+      .readState()
+      .then((st) => {
+        if (of !== lineage) return;
+        cv.setLattice(st, n);
+        colRead = { lineage: of, grown, at: performance.now() };
+      })
+      .catch((err) => console.warn('Columns: no lattice', err))
+      .finally(() => (colReading = null));
+    return colReading;
+  };
+  const latticeStale = (cv: ColumnView) =>
+    cv.usesLattice && (colRead.lineage !== lineage || colRead.grown !== engine.latestStats.grown);
+  /** One picture of the column, from the lattice view's parameters; r: the radius shown (cells). */
+  const columnFrame = (v: ViewParams, r = v.until ? untilR : engine.latestStats.radius): ColumnFrame => ({
+    progress: columnProgress(r),
+    step: v.until || Infinity,
+    hue: v.hue,
+    seed: v.seed,
+    bokeh: v.look.bokeh,
+    light: v.light ?? 0,
+    time: v.time,
+    fade: v.fade,
+    centre: v.centre,
+    zoom: v.viewRadius / (framedRadius() * 1.08),
+  });
+  /** Each frame: show the column (or the plate), draw it, and keep its plates read. */
+  const syncColumn = (now: number, v: ViewParams) => {
+    const c = columnNow();
+    const cv = c && columnFor(c);
+    const on = !!cv;
+    if (on !== colShown) {
+      colShown = on;
+      document.body.classList.toggle('as-column', on);
+      if (!on) colHidAt = now;
+    }
+    if (!columns || (!on && now - colHidAt > 800)) return; // drawn on through its fade out
+    // The lattice under it keeps the GPU: while it grows, the column is drawn
+    // smaller and less often, and its plates read only once it has some.
+    const growing = !engine.latestStats.done && !until;
+    if (growing && now - colDrawn < 45) return;
+    colDrawn = now;
+    const f = columnFrame(v);
+    if (cv && latticeStale(cv) && (!growing || (now - colRead.at > 1000 && cv.platesAt(f.progress)))) void readColumnLattice(cv);
+    columns.draw(f, now, growing ? 4e5 : 1.2e6);
+  };
+  /** The current flake as a PNG: the column where it is one, else the lattice's picture. */
+  const picture = async (v: ViewParams, longSide = 4096): Promise<Blob> => {
+    const c = columnNow();
+    const cv = c && columnFor(c);
+    if (!cv) return engine.exportPNG(v, longSide);
+    if (latticeStale(cv)) await readColumnLattice(cv);
+    const { width, height } = exportSize(canvas.width / Math.max(1, canvas.height), longSide, cv.maxSize);
+    return pixelsToPNG(cv.pixels(columnFrame(v), width, height), width, height);
+  };
+  /** The column for a video: at(): the radius shown and the turn, for the frame being made. */
+  const columnOffscreen = (cv: ColumnView, longSide: number, align: number, at: () => { r: number; yaw: number }): OffscreenRenderer => {
+    const { width, height } = exportSize(canvas.width / Math.max(1, canvas.height), longSide, cv.maxSize, align);
+    return {
+      width,
+      height,
+      render: async (v) => {
+        const { r, yaw } = at();
+        return cv.pixels({ ...columnFrame(v, r), yaw }, width, height);
+      },
+      dispose: () => {},
+    };
+  };
+  /** A column's field-guide name (a live one's as grown so far), or null where the flake is a plate. */
+  const columnName = () => {
+    const c = columnNow();
+    if (!c) return null;
+    return describeColumn(steer?.live ? growColumn(c.legs, columnProgress(until ? untilR : engine.latestStats.radius)) : c.final, c.legs);
+  };
+
   // Save and Share: the same menu of the still (PNG), a video of the growth at a
   // chosen length and the card's message; Save keeps it, Share sends it with the link.
   type Via = 'save' | 'share';
@@ -1537,7 +1684,7 @@ async function main() {
     if (exporting) return;
     saveBtn.disabled = true;
     try {
-      const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }));
+      const blob = await stampPNG(await picture({ ...view(), fade: 1 }));
       const done = await saveFile(blob, exportName('.png'));
       if (done) toast(done);
     } catch (err) {
@@ -1660,7 +1807,11 @@ async function main() {
       await new Promise((r) => requestAnimationFrame(r)); // let the label show
       const stats = engine.latestStats;
       const finalR = Math.max(2, stats.radius);
-      const first = reachFrom(await engine.readState(), finalR);
+      const state = await engine.readState();
+      const first = reachFrom(state, finalR);
+      const colFlake = columnNow();
+      const col = colFlake && columnFor(colFlake);
+      if (col?.usesLattice) col.setLattice(state, engine.n);
       const base = { ...view(), until: 0, fade: 1 };
       const allRings = stats.rings.filter((s) => s > 0);
       const t0 = time;
@@ -1682,7 +1833,12 @@ async function main() {
           weatherAt,
         )
         .catch(() => null); // a silent video rather than none
-      const offscreen = engine.offscreen(VIDEO_LONG_SIDE, 16);
+      // A column turns as it grows.
+      let frameR = finalR;
+      const yaw0 = col?.yaw ?? 0;
+      const offscreen = col
+        ? columnOffscreen(col, VIDEO_LONG_SIDE, 16, () => ({ r: frameR, yaw: yaw0 + frameT * 0.25 }))
+        : engine.offscreen(VIDEO_LONG_SIDE, 16);
       // The message (if any) fades in over the first second and stays.
       const stamp = await messageLayer(offscreen.width, offscreen.height);
       let frameT = 0;
@@ -1711,6 +1867,7 @@ async function main() {
             const t = (i / (count - 1)) * seconds;
             frameT = t;
             const g = Math.min(1, t / (seconds - hold));
+            frameR = 1 + g * (finalR - 1);
             const fview = { ...base, time: (t0 + t) % 10 };
             if (g >= 1) return { ...fview, rings: allRings };
             const step = stepAt(1 + g * (finalR - 1));
@@ -1792,7 +1949,7 @@ async function main() {
   new MutationObserver(watchMenus).observe(document.body, { childList: true });
   for (const b of [saveBtn, shareBtn]) new MutationObserver(watchMenus).observe(b, { attributeFilter: ['aria-expanded'] });
   window.addEventListener('keydown', (e) => {
-    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode || columnMode) return; // the map and the globe save their own pictures
+    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // the map and the globe save their own pictures
     if (musicMode) return; // the Music tab has no Save: a picture or video would leave the music out
     if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
     if (e.key === 's') void saveImage();
@@ -1909,14 +2066,14 @@ async function main() {
         await nativeShare(title, linkOrSeed(url));
         await sheetClosed();
       } else if (nativeShare) {
-        const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
+        const blob = await stampPNG(await picture({ ...view(), fade: 1 }, 2048));
         await nativeShare(title, linkOrSeed(url), {
           blob,
           name: `snowflake-${flakeId().replace('/', '-')}.png`,
         });
         await sheetClosed();
       } else if (withPicture) {
-        const blob = await stampPNG(await engine.exportPNG({ ...view(), fade: 1 }, 2048));
+        const blob = await stampPNG(await picture({ ...view(), fade: 1 }, 2048));
         try {
           const done = await shareExport(blob, `snowflake-${flakeId().replace('/', '-')}.png`);
           if (done) toast(done, 4000);
@@ -1943,10 +2100,20 @@ async function main() {
     }
   });
 
-  const describeFlake = () =>
-    steer
-      ? `${music && steer.live ? 'Music' : 'Steered'}${steer.live ? ' (live)' : ''}: ${summary(steer.codes).map((r) => regimeLabel(r.regime)).join(' → ')}`
-      : recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
+  const describeFlake = () => {
+    if (!steer) {
+      // A random column is named as one, its caps by the lattice's last regime.
+      const col = columnName();
+      if (col) return col.startsWith('Capped') ? `${col} · ${regimeLabel(recipe.regimes.at(-1)!)} caps` : col;
+      return recipe.regimes.map((_, i) => describeStage(recipe, i)).join(' → ');
+    }
+    const how = `${music && steer.live ? 'Music' : 'Steered'}${steer.live ? ' (live)' : ''}`;
+    const regimes = summary(steer.codes).map((r) => regimeLabel(r.regime));
+    // A column is named as one (the lattice's names are for plates): a capped one with its caps.
+    const name = columnName();
+    if (name) return `${how}: ${name}${name.startsWith('Capped') ? ` · ${regimes.at(-1)} caps` : ''}`;
+    return `${how}: ${regimes.join(' → ')}`;
+  };
   // The info line leaves out a steered flake's path (the line above it names the weather).
   const shortId = () => flakeId().replace(/~[\w-]+/, '');
 
@@ -1969,7 +2136,7 @@ async function main() {
   const squarePicture = async (side: number) => {
     const aspect = canvas.width / Math.max(1, canvas.height);
     const long = Math.min(4096, Math.ceil(side * Math.max(aspect, 1 / aspect)));
-    const bmp = await createImageBitmap(await engine.exportPNG(fullView(), long));
+    const bmp = await createImageBitmap(await picture(fullView(), long));
     const s = Math.min(bmp.width, bmp.height);
     const sq = await createImageBitmap(bmp, (bmp.width - s) >> 1, (bmp.height - s) >> 1, s, s, {
       resizeWidth: side,
@@ -2033,7 +2200,7 @@ async function main() {
     void journal.pin(
       place ? `Sky over ${place}, ${dayText}` : fallMode ? 'The Fall' : steer ? 'Steered' : 'Random',
       describeFlake(),
-      place ? `${place}, ${dayText}` : rim ? regimeLabel(rim) : 'Snowflake',
+      place ? `${place}, ${dayText}` : (columnName() ?? (rim ? regimeLabel(rim) : 'Snowflake')),
     );
   };
   pinBtn.onclick = (e) => {
@@ -2056,7 +2223,7 @@ async function main() {
   };
   window.addEventListener('keydown', (e) => {
     if (puzzleMode || musicMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
-    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode || columnMode) return; // nothing to pin on the map or the globe itself
+    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // nothing to pin on the map or the globe itself
     if (e.key === 'p') pin();
     else if (e.key === 'a' || e.key === 'j') journal.toggle();
     else if (e.key === 'Escape' && journal.open) journal.close();
@@ -2091,7 +2258,7 @@ async function main() {
     steerTo(t: number, s: number) {
       hud.onSteer?.({ t, s });
     },
-    exportPNG: (longSide?: number) => engine.exportPNG({ ...view(), fade: 1 }, longSide),
+    exportPNG: (longSide?: number) => picture({ ...view(), fade: 1 }, longSide),
     async fastForward(ms: number, chunk = 300) {
       const t0 = performance.now();
       while (performance.now() - t0 < ms && !engine.latestStats.done) {
@@ -2183,11 +2350,25 @@ async function main() {
       query,
     );
   } else if (mapMode) {
+    const MAP_COLUMN_PITCH = 0.55;
     const mapHost: Parameters<typeof initMap>[0] = {
         backend: engine.name,
         async growTile(seed, code, n, px) {
           paused = true;
           start(seed, false, n, Array(BUCKETS).fill(code));
+          // A column cell: the crystal alone, ray-marched (the lattice would grow a compact plate).
+          const cv = constantColumn(code) && columnRenderer();
+          if (cv) {
+            cv.setLegs(legsFromCodes([code]), seed);
+            cv.setLattice(null, 0);
+            cv.pitch = MAP_COLUMN_PITCH; // tipped towards the viewer, so its hexagonal end shows beside the plates
+            colSet = '';
+            const v = fullView();
+            const f: ColumnFrame = { progress: 1, hue: v.hue, seed: v.seed, bokeh: 0, light: v.light ?? 0, time: 0, fade: 1, zoom: 0.8 };
+            const sq = await createImageBitmap(new ImageData(cv.pixels(f, px, px), px, px));
+            colRead = { lineage: -1, grown: -1, at: -Infinity };
+            return sq;
+          }
           while (!engine.latestStats.done) await engine.frame(1024, { ...view(), fade: 0 });
           // Sharp and plain: no tilted focus or bokeh, so neighbouring cells compare.
           const look = { ...recipe.look, dof: 0, bokeh: 0 };
@@ -2204,12 +2385,14 @@ async function main() {
           return sq;
         },
         open(seed, code) {
+          mapDetail = true;
           start(seed, false, newFlakeN(), Array(BUCKETS).fill(code));
           paused = false;
           phase = 'fadeIn';
           phaseStart = performance.now();
         },
         close() {
+          mapDetail = false;
           paused = true;
           setUntil(0);
         },
@@ -2233,20 +2416,6 @@ async function main() {
         },
       });
     } else initMap(mapHost, query);
-  } else if (columnMode) {
-    initColumn(
-      {
-        backend: engine.name,
-        async grow(codes, n) {
-          // A steered plate, grown unseen: the column draws it as its caps.
-          paused = true;
-          start(0x5eed, false, n, codes);
-          while (!engine.latestStats.done) await engine.frame(1024, { ...view(), fade: 0 });
-          return { state: await engine.readState(), n: engine.n };
-        },
-      },
-      query,
-    );
   } else if (globeMode) {
     initGlobe(
       {
@@ -2340,6 +2509,7 @@ async function main() {
     );
   } else if (linked) {
     start(linked.seed, false, linked.n, linked.path, linked.size, linked);
+    fullGrowth = true;
     // A shared card (a light or a message came with it) opens with the bars down, on
     // every device; once the message has faded in (or a few seconds, for a light
     // alone) a line says a tap brings the controls. A bare flake link opens as usual.
@@ -2609,8 +2779,8 @@ async function main() {
     // Time limit: count time spent growing, frames skipped for a busy GPU included
     // (a background tab's gap is not growth), then stop at the steps grown so far;
     // the GPU freezes the flake at its next step.
-    if (grow && !steer?.live) growMs += Math.min(1000, now - lastFrame);
-    if (grow && !prototype && !steer?.live && !timedOut && timeLimit && growMs > timeLimit * 1000) {
+    if (grow) growMs += Math.min(1000, now - lastFrame);
+    if (grow && !prototype && !music && !fullGrowth && !timedOut && timeLimit && growMs > timeLimit * 1000) {
       timedOut = true;
       engine.setMaxSteps(stats.grown);
     }
@@ -2652,6 +2822,8 @@ async function main() {
           lastDone = performance.now();
         });
     }
+
+    syncColumn(now, v);
 
     hud.update((until ? untilR : stats.radius) / stopRadius);
     if (phase !== 'fadeOut')

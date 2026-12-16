@@ -3,7 +3,8 @@
 // In Steer mode it grows into a pad: dragging sets the weather the flake grows in.
 
 import { S_FULL, T_RANGE, waterSaturation, type FlakeRecipe, type WeatherPoint } from './params';
-import { BUCKETS, S_RANGE, DOTS, dequantize, padPath, regimeLabel, shapeAt, type Code } from './steer';
+import { BUCKETS, S_RANGE, DOTS, dequantize, padPath, quantize, regimeLabel, shapeAt, type Code } from './steer';
+import { constantColumn, describe as describeColumn } from './column';
 
 const W = 150;
 const H = 74;
@@ -26,9 +27,13 @@ const degrees = (t: number) => `${String(Math.round(t)).replace('-', '\u2212')}\
 // Vapour beyond ice saturation, in g/m³ (the diagram's own units).
 const humidity = (s: number) => `${(s * S_FULL).toFixed(2)}\u202fg/m³`;
 
-// A random flake names its stage's regime; a steered one, the shape its weather grows.
-const describeWeather = (w: WeatherPoint, regime: string = shapeAt(w)) =>
-  `${regimeLabel(regime)} · ${degrees(w.t)} · humidity ${humidity(w.s)}`;
+// A random flake names its stage's regime; a steered one, the shape its weather
+// grows. In the column band both name the column (src/column.ts).
+const describeWeather = (w: WeatherPoint, regime?: string) => {
+  const col = constantColumn(quantize(w));
+  const name = col ? describeColumn(col, [{ ...w, len: 1 }]) : regimeLabel(regime ?? shapeAt(w));
+  return `${name} · ${degrees(w.t)} · humidity ${humidity(w.s)}`;
+};
 
 export class WeatherHud {
   /** Called while the player drags on the pad (Steer mode only). */
@@ -80,8 +85,8 @@ export class WeatherHud {
     const hit = this.svg.appendChild(el('polyline', { points: arc.join(' '), class: 'saturation-hit' }));
     hit.appendChild(el('title', {})).textContent =
       'Water saturation: clouds sit near this line. Above it, only in the lab.';
-    for (const { at: a, label } of DOTS) {
-      const c = el('circle', { cx: x(a.t), cy: y(a.s), r: 1.6, class: 'anchor' });
+    for (const { at: a, label, column } of DOTS) {
+      const c = el('circle', { cx: x(a.t), cy: y(a.s), r: 1.6, class: column ? 'anchor column' : 'anchor' });
       c.appendChild(el('title', {})).textContent = label;
       this.svg.appendChild(c);
     }

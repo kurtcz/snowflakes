@@ -485,8 +485,8 @@ function drawDiagram(g: CanvasRenderingContext2D, path: WeatherPoint[], b: { x: 
   g.stroke();
   g.setLineDash([]);
   // The growth regimes.
-  for (const { at: a } of DOTS) {
-    g.fillStyle = 'rgba(160,190,220,0.5)';
+  for (const { at: a, column } of DOTS) {
+    g.fillStyle = column ? 'rgba(240,200,140,0.55)' : 'rgba(160,190,220,0.5)'; // columns: the map's column-band colour
     g.beginPath();
     g.arc(x(a.t), y(a.s), 4, 0, Math.PI * 2);
     g.fill();
