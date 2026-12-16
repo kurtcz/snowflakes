@@ -12,6 +12,8 @@
 // the bottom then says a tap brings the controls (a caption, not a button: the tap
 // goes through it to the flake). src/main.ts calls land().
 
+import { word, wordLang } from './words';
+
 const IDLE_MS = 3000;
 const AUTO_HIDE_KEY = 'snowflakes.autoHide';
 
@@ -134,7 +136,8 @@ export function initIdle(busy: () => boolean, flake: Element) {
       if (mouse.matches) return;
       hint = document.createElement('div');
       hint.id = 'tap-hint';
-      hint.textContent = 'Tap to make your own';
+      hint.textContent = word('makeYourOwn');
+      hint.lang = wordLang;
       body.append(hint);
       body.classList.add('hinting');
       requestAnimationFrame(() => requestAnimationFrame(() => hint?.classList.add('show')));

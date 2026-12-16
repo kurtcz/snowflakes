@@ -55,8 +55,10 @@ import { initSky } from './sky';
 import { initMap } from './map';
 import { initFall } from './fall';
 import { initGlobe } from './globe';
+import { initColumn } from './column';
 import { Journal } from './journal';
 import { FlakeSound } from './sound';
+import { word, wordLang } from './words';
 import { LIGHTS, loadLight, otherLight, saveLight } from './light';
 import { closeMenus, dropdown, type MenuItem } from './menu';
 import { balanceRows } from './rows';
@@ -131,11 +133,13 @@ async function main() {
   const fallMode = !puzzleMode && !skyMode && !mapMode && query.has('fall');
   // ?globe (or ?globe=<hex>): the snow globe, a glass globe full of grown flakes (src/globe.ts).
   const globeMode = !puzzleMode && !skyMode && !mapMode && !fallMode && query.has('globe');
-  const prototype = puzzleMode || skyMode || mapMode || fallMode || globeMode; // the forecast, the puzzle, the map, the flight or the globe picks the flakes, not the player
+  // ?column (or ?column=<preset|hex>): columns and capped columns, ray-marched (src/column.ts).
+  const columnMode = !puzzleMode && !skyMode && !mapMode && !fallMode && !globeMode && query.has('column');
+  const prototype = puzzleMode || skyMode || mapMode || fallMode || globeMode || columnMode; // the forecast, the puzzle, the map, the flight or the globe picks the flakes, not the player
   // ?music: the visualizer, a flake grown from a song heard through the mic or played from a file.
   const musicMode = !prototype && query.has('music');
   initNav(
-    puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : globeMode ? 'globe' : musicMode ? 'music' : 'demo',
+    puzzleMode ? 'puzzle' : skyMode ? 'sky' : mapMode ? 'map' : fallMode ? 'fall' : globeMode ? 'globe' : columnMode ? 'column' : musicMode ? 'music' : 'demo',
   );
   if (musicMode) document.body.classList.add('music');
   const clampN = (v: number) => Math.min(2048, Math.max(256, Math.round(v / 16) * 16));
@@ -367,7 +371,7 @@ async function main() {
   // the web page otherwise stays quiet until asked, as browsers would hold the sound
   // until a click anyway.
   const sharedCard = !!linked && (!!linked.message || linked.light !== undefined);
-  const sound = new FlakeSound({ defaultOn: fallMode || native || sharedCard });
+  const sound = new FlakeSound({ defaultOn: fallMode || native || sharedCard, playback: !musicMode });
   sound.quiet = musicMode; // the flake's own notes would clash with the song (and feed back into a mic)
   const weatherAt = (f: number): WeatherPoint => {
     if (steer) return dequantize(padPath(steer.codes)[Math.min(BUCKETS - 1, Math.floor(f * BUCKETS))]);
@@ -475,7 +479,7 @@ async function main() {
       hud.setRecipe(recipe);
     }
     sound.reset(seed);
-    if (puzzleMode || mapMode || globeMode) return; // the hash would give the answer away; the map and the globe keep their view there
+    if (puzzleMode || mapMode || globeMode || columnMode) return; // the hash would give the answer away; the map and the globe keep their view there
     const url = `${location.pathname}${location.search}#${flakeRef()}${linkExtras()}`;
     if (push) history.pushState({ i: historyIndex() + 1 }, '', url);
     else history.replaceState({ i: historyIndex() }, '', url);
@@ -743,7 +747,7 @@ async function main() {
   // the band between them, smaller if the band is short. Only the
   // main page, and only on screen: saved stills and videos stay centred.
   let fit = { centre: [0, 0] as [number, number], scale: 1 };
-  const layoutModes = ['puzzle', 'sky', 'fall', 'map', 'globe'];
+  const layoutModes = ['puzzle', 'sky', 'fall', 'map', 'globe', 'column'];
   const measureFit = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -1788,7 +1792,7 @@ async function main() {
   new MutationObserver(watchMenus).observe(document.body, { childList: true });
   for (const b of [saveBtn, shareBtn]) new MutationObserver(watchMenus).observe(b, { attributeFilter: ['aria-expanded'] });
   window.addEventListener('keydown', (e) => {
-    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // the map and the globe save their own pictures
+    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode || columnMode) return; // the map and the globe save their own pictures
     if (musicMode) return; // the Music tab has no Save: a picture or video would leave the music out
     if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
     if (e.key === 's') void saveImage();
@@ -2052,7 +2056,7 @@ async function main() {
   };
   window.addEventListener('keydown', (e) => {
     if (puzzleMode || musicMode || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
-    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode) return; // nothing to pin on the map or the globe itself
+    if ((mapMode && !document.body.classList.contains('map-open')) || globeMode || columnMode) return; // nothing to pin on the map or the globe itself
     if (e.key === 'p') pin();
     else if (e.key === 'a' || e.key === 'j') journal.toggle();
     else if (e.key === 'Escape' && journal.open) journal.close();
@@ -2229,6 +2233,20 @@ async function main() {
         },
       });
     } else initMap(mapHost, query);
+  } else if (columnMode) {
+    initColumn(
+      {
+        backend: engine.name,
+        async grow(codes, n) {
+          // A steered plate, grown unseen: the column draws it as its caps.
+          paused = true;
+          start(0x5eed, false, n, codes);
+          while (!engine.latestStats.done) await engine.frame(1024, { ...view(), fade: 0 });
+          return { state: await engine.readState(), n: engine.n };
+        },
+      },
+      query,
+    );
   } else if (globeMode) {
     initGlobe(
       {
@@ -2325,13 +2343,45 @@ async function main() {
     // A shared card (a light or a message came with it) opens with the bars down, on
     // every device; once the message has faded in (or a few seconds, for a light
     // alone) a line says a tap brings the controls. A bare flake link opens as usual.
-    if (linked.message || linked.light !== undefined) {
+    if (sharedCard) {
+      // Browsers hold a page's sound until it is tapped, so a card that grew at once
+      // would play its first notes to nobody. Where the sound waits for a gesture the
+      // card opens sealed on the sky, "Tap to open": that tap starts the sound, the
+      // growth and the message together. Where it plays already, or is off, it opens as is.
+      paused = true;
+      document.body.classList.add('sealed');
+      const opened = (async () => {
+        if (await sound.needsGesture()) {
+          const cover = document.createElement('button');
+          cover.id = 'card-cover';
+          cover.type = 'button';
+          cover.innerHTML = '<span aria-hidden="true">❄</span>';
+          cover.append(word('open'));
+          cover.lang = wordLang;
+          cover.setAttribute('aria-label', word('openLabel'));
+          // The bars stay down: the tap is the card's (the sound's capture listeners still hear it).
+          cover.addEventListener('pointerdown', (e) => e.stopPropagation());
+          cover.addEventListener('keydown', (e) => e.stopPropagation());
+          document.body.append(cover);
+          requestAnimationFrame(() => requestAnimationFrame(() => cover.classList.add('show')));
+          cover.focus({ preventScroll: true });
+          await new Promise((done) => cover.addEventListener('click', done, { once: true }));
+          cover.classList.remove('show');
+          setTimeout(() => cover.remove(), 500);
+        }
+        document.body.classList.remove('sealed');
+        phase = 'fadeIn';
+        phaseStart = lastFrame = performance.now();
+        paused = false;
+      })();
       const note = document.querySelector('#linked-message');
       land(
-        Promise.race([
-          new Promise((done) => setTimeout(done, note ? 8000 : 3500)),
-          ...(note ? [new Promise((done) => note.addEventListener('animationend', done, { once: true }))] : []),
-        ]),
+        opened.then(() =>
+          Promise.race([
+            new Promise((done) => setTimeout(done, note ? 8000 : 3500)),
+            ...(note ? [new Promise((done) => note.addEventListener('animationend', done, { once: true }))] : []),
+          ]),
+        ),
       );
     }
   } else start(randomSeed(), false);

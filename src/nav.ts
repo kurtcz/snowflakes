@@ -1,7 +1,7 @@
 // A switcher between the demo and the prototypes built on it, so each one stays
 // a click away. Prototypes are kept for coming back to, not as finished modes.
 
-export type Mode = 'demo' | 'music' | 'puzzle' | 'sky' | 'map' | 'fall' | 'globe';
+export type Mode = 'demo' | 'music' | 'puzzle' | 'sky' | 'map' | 'fall' | 'globe' | 'column';
 
 interface Entry {
   mode: Mode;
@@ -54,6 +54,13 @@ const ENTRIES: Entry[] = [
     short: 'Globe',
     title: 'Prototype (idea 7): a glass globe full of real grown flakes. Drag it (or tilt the phone) to shake the snow',
     query: 'globe',
+  },
+  {
+    mode: 'column',
+    label: 'Columns',
+    short: 'Columns',
+    title: 'Prototype: the columns, needles and capped columns a 2D lattice cannot grow, from two growth rates and the lattice\'s plates, ray-marched. Drag to turn it',
+    query: 'column',
   },
 ];
 

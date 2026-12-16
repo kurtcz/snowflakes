@@ -73,8 +73,14 @@ export class FlakeSound {
   /** Called when the setting or the audio's state changes (to sync a button). */
   onChange: ((on: boolean, blocked: boolean) => void) | null = null;
 
-  /** opts.defaultOn: on when the player has never set it (The Fall, the native apps). */
-  constructor(opts: { defaultOn?: boolean } = {}) {
+  private readonly playback: boolean;
+
+  /**
+   * opts.defaultOn: on when the player has never set it (The Fall, the native apps).
+   * opts.playback (default true): ask iOS to play through the silent switch.
+   */
+  constructor(opts: { defaultOn?: boolean; playback?: boolean } = {}) {
+    this.playback = opts.playback ?? true;
     if (opts.defaultOn && localStorage.getItem(STORAGE) === null) this.on = true;
     // The Fall and the native apps start the sound on the first gesture anywhere;
     // the browser's flake page only from the speaker.
@@ -128,6 +134,21 @@ export class FlakeSound {
       this.wokeAt = -Infinity;
       this.ensure();
     } else this.set(!this.on);
+  }
+
+  /**
+   * Whether the sound is on but the browser holds it until a gesture: tries to
+   * start it and waits briefly (Chrome leaves a refused resume pending, Safari
+   * rejects it). False where it plays already (the apps, a site allowed to
+   * autoplay) and where it is off (nothing to wait for).
+   */
+  async needsGesture(): Promise<boolean> {
+    if (!this.on || this.quiet) return false;
+    this.ensure();
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'running') return false;
+    await Promise.race([ctx.resume().catch(() => {}), new Promise((done) => setTimeout(done, 300))]);
+    return (ctx.state as AudioContextState) !== 'running'; // changed while awaiting
   }
 
   private changed() {
@@ -236,6 +257,17 @@ export class FlakeSound {
     if (!this.ctx) {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
+      // iOS Safari mutes Web Audio under the silent switch, as it does a ringtone;
+      // a 'playback' session plays through it, as a video does (Safari 16.4+).
+      // Not on the Music tab, whose microphone needs a recording session.
+      const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+      if (session && this.playback) {
+        try {
+          session.type = 'playback';
+        } catch {
+          // An older or stricter WebKit: the switch decides.
+        }
+      }
       // 'playback' asks for larger buffers than the default: on phones the small
       // ones run dry while the GPU is busy growing the flake, and the audio crackles.
       let ctx: AudioContext;
