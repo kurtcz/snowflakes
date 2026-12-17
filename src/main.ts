@@ -1548,13 +1548,17 @@ async function main() {
         : recipe.path.map((w, i) => ({ ...w, len: (recipe.stages[i].until - (recipe.stages[i - 1]?.until ?? 0)) * BUCKETS }));
       colFlake = { key, seed: recipe.seed, legs, final: growColumn(legs), size: steer ? legs.length : BUCKETS };
     }
-    if (!steer && !columnar(colFlake.final)) return null;
-    // A crystal shows as a column once it is one (past its first moments, when
-    // the seed is as tall as it is wide); a finished path also has to end as
-    // one, so a column that later spreads into a plate stays the lattice's plate.
-    if (steer && !steer.live && !columnar(colFlake.final)) return null;
-    const p = columnProgress(until ? untilR : engine.latestStats.radius);
-    return p >= SETTLED && columnar(growColumn(colFlake.legs, p)) ? colFlake : null;
+    // A path that ends as a column is drawn as one from its first moment, a
+    // plate that thickens into it included (seen from above while it is one),
+    // so the lattice's plate never turns into a block mid-growth; one whose
+    // column later spreads into a plate stays the lattice's plate. A live
+    // path's end is its last point held (its legs are grown so), so steering
+    // into column weather changes over at once, while the crystal is still the
+    // plate it was, and steering back out changes back. Only its first 5%
+    // stays the lattice's, when the seed crystal is as tall as it is wide.
+    if (!columnar(colFlake.final)) return null;
+    if (!steer?.live) return colFlake;
+    return columnProgress(until ? untilR : engine.latestStats.radius) >= SETTLED ? colFlake : null;
   };
   /** The renderer, made on first use (null without WebGL2). */
   const columnRenderer = (): ColumnView | null => {

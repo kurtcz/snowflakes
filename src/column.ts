@@ -45,13 +45,33 @@ const aboveWater = (w: WeatherPoint) => w.s - waterSaturation(w.t);
  * −2 °C and around the two edges, where the habit flips. Fitted so it changes
  * sign at −4.0 and −9.7 °C, after the Nakaya diagram as Libbrecht draws it.
  * Air above water saturation sharpens columns into needles; drier air keeps
- * them short and solid. Humid air thins plates too.
+ * them short and solid. Humid air thins plates too. Tuned so a full-grown
+ * crystal ends about 2–3:1 long in dry column weather, about 4:1 at water
+ * saturation and about 9:1 at the humid needle peak (−6 °C), as real columns and needles
+ * run (see `elongation` for how that ratio builds up with size).
  */
 export function habit(w: WeatherPoint): number {
   const plates = w.t > -15 ? gauss(w.t, -15, 3.4) : gauss(w.t, -15, 5);
   const base = 1.9 * gauss(w.t, -6.2, 2.0) - 2.6 * plates - 2.0 * gauss(w.t, -2.4, 1.6) + 0.15;
-  return base > 0 ? base * (0.5 + 0.8 * smooth(-0.25, 0.3, aboveWater(w))) : base * (0.45 + 0.85 * w.s);
+  return base > 0 ? base * (COL_DRY + COL_WET * smooth(-0.25, 0.3, aboveWater(w))) : base * (0.45 + 0.85 * w.s);
 }
+
+/** The share of the column habit dry column weather keeps, and how much air above water saturation adds. */
+const COL_DRY = 0.55, COL_WET = 0.8;
+/** A column's c-axis lead starts at STUB of its habit and reaches all of it at size GROWN. */
+const STUB = 0.42, GROWN = 2;
+/** How much taller than wide a column must be for plate weather to cap it (a shorter one just widens). */
+const CAP_FROM = 1.3;
+
+/**
+ * The share of the habit a column has reached at a size (core half height +
+ * inradius). Real columns grow slimmer as they grow (their width goes about as
+ * the square root of their length), so a small one is stubby and only a large
+ * one reaches its weather's full ratio: here the c-axis lead starts at STUB of
+ * the habit and reaches all of it at GROWN, about the size a full fall through
+ * humid column weather grows.
+ */
+const elongation = (size: number) => STUB + (1 - STUB) * smooth(0, GROWN, size);
 
 export interface Crystal {
   a: number; // core inradius
@@ -79,13 +99,15 @@ export function growColumn(legs: Leg[], progress = 1): Crystal {
   for (const leg of legs) {
     along += leg.len;
     const end = Math.round((STEPS * along) / total);
-    const L = habit(leg);
+    const L0 = habit(leg);
     const g = (0.4 + leg.s) / STEPS; // more vapour, faster growth
-    const vc = g * Math.exp(L / 2);
-    const va = g * Math.exp(-L / 2);
     const hollowing = smooth(-0.1, 0.2, aboveWater(leg));
     for (; step < end && step < until; step++) {
-      if (x.capped || (L < 0 && x.c > 1.6 * x.a)) {
+      // Column weather lengthens a crystal more the larger it is; plate weather as it says.
+      const L = L0 > 0 ? L0 * elongation(x.c + x.a) : L0;
+      const vc = g * Math.exp(L / 2);
+      const va = g * Math.exp(-L / 2);
+      if (x.capped || (L < 0 && x.c > CAP_FROM * x.a)) {
         // A tall column in plate weather: its end edges stick out into the
         // vapour and grow a thin plate each; the shaded middle barely grows.
         if (!x.capped) {
@@ -557,11 +579,19 @@ export interface ColumnFrame {
 }
 
 const GLACIER = 4;
-/** Bump when the column's look changes (shader, lighting, framing): the map regrows its column tiles. */
-export const COLUMN_LOOK = 2;
+/** Bump when the column's look changes (shader, lighting, framing, proportions): the map regrows its column tiles. */
+export const COLUMN_LOOK = 3;
 const boundOf = (f: Crystal) => Math.hypot(Math.max(f.a, f.capped ? f.capR : 0) / 0.866, f.c + (f.capped ? f.capT : 0)) * 1.05;
-/** Columns from the side, plates from above, capped columns in between. */
+/** Columns from the side, plates from above, capped columns in between (framed for the final crystal, tipped further while it is still a plate). */
 const pitchOf = (f: Crystal) => Math.min(1.0, Math.max(0.3, 0.12 * (f.capped ? f.capR / Math.max(f.c, 1e-3) : f.a / f.c)));
+/**
+ * The view of a crystal still growing from a plate into a column: from above
+ * while it is thin, tipping to the side as it thickens, evenly in the log of
+ * its proportions (a thin plate doubles its thickness fast) so the camera turns
+ * over the whole thickening, not at its start. 0 for a capped one.
+ */
+const tiltOf = (x: Crystal) =>
+  x.capped ? 0 : 1.0 - 0.7 * smooth(Math.log(0.08), Math.log(0.9), Math.log(Math.max(1e-3, x.c / x.a)));
 
 /** A column crystal drawn on its own WebGL2 canvas (whatever the lattice runs on), and off screen for pictures. */
 export class ColumnView {
@@ -576,6 +606,10 @@ export class ColumnView {
   private bound = 1;
   private targetBound = 1;
   private targetPitch = 0.32;
+  /** The plate-to-column tilt shown on screen, eased (NaN: not yet shown). */
+  private tilt = NaN;
+  /** Its easing this frame (0: off screen pictures, which take the crystal's own). */
+  private tiltK = 0;
   private lastTurn = 0;
   private field: PlateField | null = null;
   private sdfStep = NaN;
@@ -655,6 +689,7 @@ export class ColumnView {
       this.capScale = 0.6 + 0.4 * rand();
       this.bound = this.targetBound;
       this.pitch = this.targetPitch;
+      this.tilt = NaN;
       this.spin = true;
     }
   }
@@ -717,7 +752,12 @@ export class ColumnView {
       pmap = [texCap ? x.capR : x.a, texCap ? x.a : x.plateFrom, To, Ti];
     }
     const yaw = f.yaw ?? this.yaw;
-    const pitch = this.pitch;
+    // A crystal that is still a plate (one that thickens into a column later)
+    // is seen from above, the camera tipping to the side as it thickens; on
+    // screen the tip eases, so a jump along the timeline turns rather than cuts.
+    const tilt = tiltOf(x);
+    if (this.tiltK > 0) this.tilt = Number.isNaN(this.tilt) ? tilt : this.tilt + (tilt - this.tilt) * this.tiltK;
+    const pitch = Math.max(this.pitch, this.tiltK > 0 ? this.tilt : tilt);
     const bound = this.bound;
     const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     // The camera matrix's columns: its right, up and forward axes in world space.
@@ -764,7 +804,9 @@ export class ColumnView {
     this.pitch += (this.targetPitch - this.pitch) * k;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
+    this.tiltK = k;
     this.setup(f, w, h);
+    this.tiltK = 0;
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

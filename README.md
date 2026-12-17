@@ -294,7 +294,12 @@ along the c-axis and the a-axis, whose ratio follows the shape of Libbrecht's
 growth data (a fitted curve, `habit()`, not his measured rates), integrated along
 the path. The ratio changes sign at −4.0 and −9.7 °C; above water saturation it
 sharpens columns into needles and hollows their ends, and in drier air they stay
-short and solid. Its caps and plates are the app's own: the lattice's flake is read
+short and solid. As real columns do, a crystal gets slimmer as it grows (real
+widths go about as the square root of the length): a small one is stubby and
+only a large one reaches its weather's full ratio. A full fall ends about 2–3:1
+in dry column weather, 4:1 at water saturation and about 9:1 at the humid needle
+peak near −6 °C. Plate weather caps a column at least 1.3 times as tall as it
+is wide; a stubbier one just widens into a thick plate. Its caps and plates are the app's own: the lattice's flake is read
 back and turned into a distance field. A fragment shader ray-marches the ice,
 refracting the app's own backdrop through it in every light (the photograph, dark
 field, Rheinberg, frost and glacier, each with its own surroundings for the rays
@@ -310,9 +315,15 @@ cap is the same plate, a little smaller, as one usually runs ahead) or a short
 column's end faces. A path that grows a plate first and then a column keeps a
 plain hexagonal column (the plate's arms would make a star-shaped prism), and
 one whose column later spreads into a plate wider than it is tall stays the
-lattice's plate. A live path changes over when the crystal becomes a column
-(never in its first 5%, when the seed crystal is as tall as it is wide), and the
-framing eases as caps spread. Zoom, pan, the growth bar and rewinding
+lattice's plate. A path known in full (a random flake, a link) that ends as a
+column is drawn as one from its first moment: one that starts as a plate is a
+thin hexagon seen from above, the camera tipping to the side as it thickens, so
+the lattice's plate never turns into a block mid-growth. A live path, whose
+future is not known, is judged as if its weather held: steering into column
+weather changes the plate over to that hexagon at once, before it thickens, and
+steering back out changes it back (never in its first 5%, when the seed crystal
+is as tall as it is wide). The camera's tilt and framing ease rather than cut,
+when the steering changes the crystal's future or the growth bar jumps. Zoom, pan, the growth bar and rewinding
 work on it as on a plate. The saved and shared pictures, the album's photos and
 cards, and the growth video show the column (the video turning as it grows); the
 info line and the album name it (Needle, Hollow column, Capped column · Stellar
