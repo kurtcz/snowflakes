@@ -28,14 +28,17 @@ const degrees = (t: number) => `${String(Math.round(t)).replace('-', '\u2212')}\
 const humidity = (s: number) => `${(s * S_FULL).toFixed(2)}\u202fg/m³`;
 
 // A random flake names its stage's regime; a steered one, the shape its weather
-// grows. In the column band both name the column (src/column.ts).
-const describeWeather = (w: WeatherPoint, regime?: string) => {
-  const col = constantColumn(quantize(w));
+// grows. In the column band both name the column (src/column.ts), except
+// where the flakes stay plates (the Music tab).
+const describeWeather = (w: WeatherPoint, regime?: string, plates = false) => {
+  const col = plates ? null : constantColumn(quantize(w));
   const name = col ? describeColumn(col, [{ ...w, len: 1 }]) : regimeLabel(regime ?? shapeAt(w));
   return `${name} · ${degrees(w.t)} · humidity ${humidity(w.s)}`;
 };
 
 export class WeatherHud {
+  /** The flakes stay plates (the Music tab): the column band names its plate. */
+  plates = false;
   /** Called while the player drags on the pad (Steer mode only). */
   onSteer?: (w: WeatherPoint) => void;
   /** Called when the player presses the pad (Steer mode only). */
@@ -144,7 +147,7 @@ export class WeatherHud {
   }
 
   private show(w: WeatherPoint, regime?: string) {
-    const text = describeWeather(w, regime);
+    const text = describeWeather(w, regime, this.plates);
     if (text !== this.shown) this.readout.textContent = this.shown = text;
   }
 

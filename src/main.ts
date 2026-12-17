@@ -297,6 +297,7 @@ async function main() {
   let time = 0;
 
   const hud = new WeatherHud(document.querySelector<HTMLDivElement>('#left')!);
+  hud.plates = musicMode; // Music's flakes stay plates (columnNow)
   const backBtn = document.querySelector<HTMLButtonElement>('#back')!;
   // Our position in this tab's history of grown flakes (browser Back/Forward walks it).
   const historyIndex = () => (history.state as { i?: number } | null)?.i ?? 0;
@@ -1539,6 +1540,10 @@ async function main() {
   /** The column the current flake is (or is growing into), or null where it is a plate. */
   const columnNow = (): ColumnFlake | null => {
     if (flying || (prototype && !mapDetail)) return null; // the map's open cell shows its column too
+    // Music's flakes stay plates: its path advances only as the lattice widens,
+    // which column weather all but stops, so a column there was a brief jump to
+    // the 3D view and back.
+    if (music) return null;
     // A random flake is a column where its weather grows one, as a steered one is:
     // its stages are the legs, each as long as the share of the radius it grew.
     const key = steer ? `${recipe.seed}|${encodePath(steer.codes)}|${steer.size ?? ''}` : `${recipe.seed}|random`;

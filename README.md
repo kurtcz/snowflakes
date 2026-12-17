@@ -323,7 +323,10 @@ future is not known, is judged as if its weather held: steering into column
 weather changes the plate over to that hexagon at once, before it thickens, and
 steering back out changes it back (never in its first 5%, when the seed crystal
 is as tall as it is wide). The camera's tilt and framing ease rather than cut,
-when the steering changes the crystal's future or the growth bar jumps. Zoom, pan, the growth bar and rewinding
+when the steering changes the crystal's future or the growth bar jumps. The
+Music tab keeps its flakes plates: its path advances only as the lattice
+widens, which column weather all but stops, so a stretch of bright music made a
+column only for a moment, a jump to it and back. Zoom, pan, the growth bar and rewinding
 work on it as on a plate. The saved and shared pictures, the album's photos and
 cards, and the growth video show the column (the video turning as it grows); the
 info line and the album name it (Needle, Hollow column, Capped column · Stellar
