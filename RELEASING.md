@@ -116,6 +116,39 @@ adb shell monkey -p com.snowflakes.generator.debug -c android.intent.category.LA
 
 The debug app has the `.debug` id suffix, so it installs beside the release app.
 
+## Windows (GitHub Actions)
+
+There is no Windows toolchain on the Mac: `.github/workflows/windows.yml` builds
+on a Windows runner, run by hand (about 10 minutes):
+
+```bash
+gh workflow run windows.yml --ref main
+gh run list --workflow windows.yml --limit 1
+gh run download <run id> -n snowflakes-windows -D release/<version>/windows
+```
+
+It returns the NSIS installer (`Snowflakes_<version>_x64-setup.exe`) and the bare
+`snowflakes.exe`, which runs without installing (Windows 10/11 have WebView2).
+Neither is code-signed, so SmartScreen warns on first run.
+
+## itch.io
+
+itch.io serves the web build from a frame on its own domain, so it needs
+relative paths, and its share links should point at the public site:
+
+```bash
+VITE_PUBLIC_URL=https://snowflakes-4pl.pages.dev npm run build -- --base ./ --outDir release/itch/web --emptyOutDir
+(cd release/itch/web && rm -f ../snowflakes-web.zip && zip -qr ../snowflakes-web.zip .)
+```
+
+Upload the zip as an HTML project ("played in the browser"), plus the desktop and
+Android downloads: the universal Mac DMG
+(`npx tauri build --target universal-apple-darwin`, signed as under macOS; it
+needs `rustup target add x86_64-apple-darwin` once, and notarizing before
+upload), the Windows files above, and the Android APK. iOS cannot be sideloaded,
+so it stays on the App Store. Cover pictures are 630×500 (1260×1000 for sharp
+screens).
+
 ## Before a public release
 
 - `identifier` in `tauri.conf.json` (`com.snowflakes.generator`) is a placeholder.
