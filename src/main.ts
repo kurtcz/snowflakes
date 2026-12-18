@@ -108,8 +108,10 @@ const MAX_SNAPS = 16;
 
 type Phase = 'growing' | 'holding' | 'fadeOut' | 'fadeIn';
 
-// Public address of the web app, for share links from the native app (whose own
-// URL is tauri://… or similar). Set VITE_PUBLIC_URL at build time.
+// Public address of the web app, for share links from the native apps (whose own
+// URL is tauri://… or similar) and from a web build served elsewhere, such as in
+// itch.io's frame. Set VITE_PUBLIC_URL at build time; without it the web app
+// links to wherever it is served.
 const PUBLIC_URL: string | undefined = import.meta.env.VITE_PUBLIC_URL;
 
 async function main() {
@@ -2005,7 +2007,7 @@ async function main() {
     flushHash();
     // The link carries this device's message (not one a link brought: that was someone else's).
     const url = withLinkExtras(
-      native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${flakeRef()}` : '') : mapMode ? shareLink(flakeRef()) : location.href,
+      PUBLIC_URL || native || mapMode ? shareLink(flakeRef()) : location.href,
     );
     // No text beside the link: its preview shows the flake, the sender adds their own
     // words, and a message stays a surprise until the card writes it in.
@@ -2156,7 +2158,7 @@ async function main() {
     return sq;
   };
   const shareLink = (id: string) =>
-    native ? (PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${id}` : '') : `${location.origin}${location.pathname}#${id}`;
+    PUBLIC_URL ? `${PUBLIC_URL.replace(/\/?$/, '/')}#${id}` : native ? '' : `${location.origin}${location.pathname}#${id}`;
   // The pinnable flake: shown, grown and no longer being steered.
   const currentFlake = () =>
     !parked && (phase === 'growing' || phase === 'holding') && engine.latestStats.done && !steer?.live ? flakeRef() : null;

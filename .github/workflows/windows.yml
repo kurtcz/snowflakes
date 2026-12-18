@@ -29,6 +29,8 @@ jobs:
       - run: npx tauri build --bundles nsis
         env:
           PREGEN: '0'
+          # Share links open the web app, not the app's own tauri:// address.
+          VITE_PUBLIC_URL: https://snowflakes-4pl.pages.dev
 
       - uses: actions/upload-artifact@v4
         with:
