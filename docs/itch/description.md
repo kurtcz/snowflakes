@@ -2,7 +2,7 @@
 
 Every snowflake is grown live on your GPU using the Gravner–Griffeath crystal growth model and rendered like a macro photograph, with realistic ice refraction, rim lighting and shallow depth of field. Each crystal records the weather path it fell through, so no two are alike, and every single one can be regrown exactly from its link.
 
-**▶ Press Run game above, then the fullscreen button in the corner.**
+**▶ Press the fullscreen button in the corner of the game for the best view.**
 
 ## What you can do
 
